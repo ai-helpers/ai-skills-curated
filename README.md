@@ -13,6 +13,7 @@
       * [AI helpers skill sets](#ai-helpers-skill-sets)
         * [Managing Python projects with uv](#managing-python-projects-with-uv)
         * [OpenTREP](#opentrep)
+        * [Finance Coach](#finance-coach)
     * [Data Engineering Helpers](#data-engineering-helpers)
   * [Getting started](#getting-started)
     * [List the skills already installed](#list-the-skills-already-installed)
@@ -68,6 +69,14 @@ these companies.
   [OpenTravelData (OPTD)](https://github.com/opentraveldata/opentraveldata) data with
   Xapian, and optionally backed by SQLite3, MySQL/MariaDB, or PostgreSQL.
 * [GitHub - AI Helpers / AI Skills curated - `opentrep` skill set](https://github.com/ai-helpers/ai-skills-curated/tree/main/agents/skills/opentrep)
+
+##### Finance Coach
+
+* [ai-finance-coach](https://github.com/mmornati/ai-finance-coach) is an open-source,
+  privacy-first personal finance platform and MCP server created by Marco Mornati.
+  It pulls transactions via EU open banking (PSD2), stores data locally in SQLCipher,
+  redacts sensitive PII, and exposes read-only analytical tools over MCP.
+* [GitHub - AI Helpers / AI Skills curated - `finance-coach` skill set](https://github.com/ai-helpers/ai-skills-curated/tree/main/agents/skills/finance-coach)
 
 ### Data Engineering Helpers
 
