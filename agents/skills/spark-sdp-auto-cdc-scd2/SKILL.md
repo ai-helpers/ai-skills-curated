@@ -1,11 +1,11 @@
 ---
 name: spark-sdp-auto-cdc-scd2
-description: Build and test Slow-Changing Dimension Type 2 (SCD2) pipelines using Apache Spark 4.3+ Declarative Pipelines (SDP AUTO CDC), Delta Lake 4.5.0, and Unity Catalog 0.8.0—including composite business keys and selective history tracking such as JD Edwards EnterpriseOne (F0901 Account Master & F0911 Account Ledger). Use when setting up local or lakehouse Spark 4.3 SDP pipelines, choosing DSv2 connectors, or migrating batch Delta MERGE SCD2 pipelines.
+description: Build and test Slow-Changing Dimension Type 2 (SCD2) pipelines using Apache Spark 4.3+ Declarative Pipelines (SDP AUTO CDC), Delta Lake 4.5.0, and Unity Catalog 0.8.0—including composite business keys and selective history tracking such as JD Edwards EnterpriseOne (F0901 Account Master & F0911 Account Ledger). Use when setting up local or lakehouse Spark 4.3 SDP pipelines, choosing DSv2 connectors, or migrating batch Delta Lake MERGE SCD2 pipelines.
 license: MIT
 compatibility: "Requires: Java 21+, Python 3.12, uv, pyspark[connect,sql,pipelines]==4.3.0, delta-spark==4.5.0"
 metadata:
   author: ai-helpers
-  version: "0.1.0"
+  version: "0.2.0"
   keywords:
     - spark
     - declarative-pipelines
@@ -21,7 +21,7 @@ metadata:
 
 ## Overview
 
-This skill covers building, configuring, and validating **Slowly Changing Dimension Type 2 (SCD2)** pipelines on **Apache Spark 4.3+**, **Delta Lake 4.5.0**, and **Unity Catalog 0.8.0**, using the declarative **`AUTO CDC`** API (`dp.create_auto_cdc_flow` / `AUTO CDC INTO ... STORED AS SCD TYPE 2`) as well as deterministic Delta `MERGE` execution in local Lakehouse sandboxes.
+This skill covers building, configuring, and validating **Slowly Changing Dimension Type 2 (SCD2)** pipelines on **Apache Spark 4.3+**, **Delta Lake 4.5.0**, and **Unity Catalog 0.8.0**, using the declarative **`AUTO CDC`** API (`dp.create_auto_cdc_flow` / `AUTO CDC INTO ... STORED AS SCD TYPE 2`) as well as deterministic Delta Lake `MERGE` execution in local Lakehouse sandboxes.
 
 ### Key Ecosystem References
 
@@ -31,7 +31,7 @@ This skill covers building, configuring, and validating **Slowly Changing Dimens
 * **Open Lakehouse Community:**
   * [openlakehouse.io](https://openlakehouse.io/) · [Year-End Wrap: Agent Session Bonding, 2026 in Review & Our 2027](https://openlakehouse.io/podcast/year-end-wrap-agent-session-bonding-2026-in-review-and-our-2027)
 * **Runnable Reference Implementation (`mds-in-a-box`):**
-  * [`data-engineering-helpers/mds-in-a-box` — `001-scd2-w-delta`](https://github.com/data-engineering-helpers/mds-in-a-box/tree/main/lakehouse-use-cases-w-spark-ecosystem/001-scd2-w-delta) (includes synthetic Customer & **JDE EnterpriseOne `F0901`/`F0911`** pipelines)
+  * [`data-engineering-helpers/mds-in-a-box` — `001-scd2-w-delta`](https://github.com/data-engineering-helpers/mds-in-a-box/tree/main/lakehouse-use-cases-w-spark-ecosystem/001-scd2-w-delta) (includes checked-in comma-CSV samples for Customer & **JDE EnterpriseOne `F0901`/`F0911`**)
   * [`000-data-setup`](https://github.com/data-engineering-helpers/mds-in-a-box/tree/main/lakehouse-use-cases-w-spark-ecosystem/000-data-setup) (deterministic dataset generators)
 
 ---
@@ -40,7 +40,7 @@ This skill covers building, configuring, and validating **Slowly Changing Dimens
 
 | Layer | Package / Coordinate | Notes |
 |---|---|---|
-| **Python runtime** | `pyspark[connect,sql,pipelines,pandas_on_spark]==4.3.0`, `delta-spark==4.5.0` | Install with `uv sync --python 3.12` (PySpark checks `pandas < 3.0.0` warnings) |
+| **Python runtime** | `pyspark[connect,sql,pipelines,pandas_on_spark]==4.3.0`, `delta-spark==4.5.0` | Install with `uv sync --python 3.12` |
 | **Delta Lake (Spark 4.3)** | `io.delta:delta-spark_4.3_2.13:4.5.0` | Spark Connect uses `delta-connect-server_4.3_2.13:4.5.0` + `delta-connect-client_4.3_2.13:4.5.0` + `com.google.protobuf:protobuf-java:3.24.4` |
 | **Unity Catalog (0.8.0)** | `io.unitycatalog:unitycatalog-spark_4.3_2.13:0.8.0` | **Important:** UC `>= 0.6` publishes Spark-minor-versioned coordinates (`unitycatalog-spark_4.3_2.13`, not `_2.13`) |
 | **Local UC Catalog Config** | `spark.sql.catalog.<cat>=io.unitycatalog.spark.UCSingleCatalog` | Paired with `.uri=http://localhost:8080`, `.token=""`, and `SupportsRowLevelOperations`-compatible catalog tables |
@@ -61,7 +61,13 @@ spark = SparkSession.active()
 
 @dp.table
 def f_e1_f0911_raw_stream() -> DataFrame:
-    return spark.readStream.format("parquet").load("../data/jde_e1/e1_f0911/init")
+    return (
+        spark.readStream.format("csv")
+        .option("header", "true")
+        .option("sep", ",")
+        .option("recursiveFileLookup", "true")
+        .load("samples/jde_e1/e1_f0911")
+    )
 
 dp.create_streaming_table(
     name="f_e1_f0911_scd2_auto_cdc",
@@ -71,16 +77,17 @@ dp.create_streaming_table(
 dp.create_auto_cdc_flow(
     target="f_e1_f0911_scd2_auto_cdc",
     source="f_e1_f0911_raw_stream",
-    keys=["src_env", "gldgj", "glkco", "gldct", "gldoc", "gljeln", "gllt", "glextl"],
-    sequence_by="date_upd_dw",
+    keys=["bck_sys", "gldgj", "glkco", "gldct", "gldoc", "gljeln", "gllt", "glextl"],
+    sequence_by="export_date",
     stored_as_scd_type=2,
     # Coalesce delivery-only refreshes so technical metadata updates in place
     track_history_except_column_list=[
-        "date_upd_dw",
-        "flag_dw",
-        "num_lines",
+        "export_date",
         "csv_filename",
-        "extract_date",
+        "csv_row_num",
+        "extract_year",
+        "extract_month",
+        "extract_day",
     ],
 )
 ```
@@ -91,25 +98,28 @@ dp.create_auto_cdc_flow(
 CREATE STREAMING TABLE f_e1_f0911_scd2_auto_cdc
 FLOW AUTO CDC
 FROM STREAM(f_e1_f0911_raw_stream)
-KEYS (src_env, gldgj, glkco, gldct, gldoc, gljeln, gllt, glextl)
-SEQUENCE BY date_upd_dw
+KEYS (bck_sys, gldgj, glkco, gldct, gldoc, gljeln, gllt, glextl)
+SEQUENCE BY export_date
 STORED AS SCD TYPE 2
-TRACK HISTORY ON * EXCEPT (date_upd_dw, flag_dw, num_lines, csv_filename, extract_date);
+TRACK HISTORY ON * EXCEPT (export_date, csv_filename, csv_row_num, extract_year, extract_month, extract_day);
 ```
 
 ---
 
 ## Domain Modeling Case Study: JDE EnterpriseOne (`F0901` & `F0911`)
 
-ERP general ledgers exhibit patterns that break naive CDC pipelines:
+ERP general ledgers exhibit patterns that break naive CDC pipelines. Standard public naming reserves the word **delta** strictly for **Delta Lake**, using **full** / **initial** (`init`) / **incremental** (`inc`) for extract exports:
 
 1. **Snapshot Master vs. Incremental Ledger:**
-   * `F0901` (Account Master): small dimension refreshed by full snapshots (`gmaid` short account ID, `gmco`, `gmmcu`, `gmobj`, `gmsub`, `gmdl01`).
-   * `F0911` (Account Ledger): multi-key change log keyed by the 8-column composite identity `(src_env, gldgj, glkco, gldct, gldoc, gljeln, gllt, glextl)`.
-2. **Julian Dates (`GLDGJ` `CYYDDD`):** Convert integer JDE Julian dates (`124067` → `2024-03-07`, `127001` → `2027-01-01`) via:
+   * `F0901` (Account Master): small dimension refreshed by full snapshots (`e1-f0901-full-YYYY-MM-DD-NNNNNN.csv` — columns `gmaid`, `gmco`, `gmmcu`, `gmobj`, `gmsub`, `gmdl01`, `gmpec`, `gmcrcd`).
+   * `F0911` (Account Ledger): multi-key change log keyed by the 8-column composite identity `(bck_sys, gldgj, glkco, gldct, gldoc, gljeln, gllt, glextl)`, where `bck_sys` identifies the backend ERP instance.
+2. **Public Comma-CSV Extract Layout:**
+   * Uncompressed comma-delimited (`,`) CSV exports under `bck-sys=<bck-sys-id>/extract-year=YYYY/extract-month=MM/extract-day=DD/e1-f0911-<bck-sys-id>-{init,inc}-YYYY-MM-DD-NNNNNN.csv`.
+   * Git-friendly small CSVs allow direct online rendering and inspection.
+3. **Julian Dates (`GLDGJ` `CYYDDD`):** Convert integer JDE Julian dates (`124067` → `2024-03-07`, `127001` → `2027-01-01`) via:
    `date_add(make_date(1900 + floor(gldgj / 1000), 1, 1), cast(gldgj % 1000 as int) - 1)`.
-3. **Coalescing Technical Re-emissions:** Upstream extracts frequently re-emit unchanged rows across later dates/files. Excluding technical columns (`date_upd_dw`, `extract_date`, `csv_filename`, `num_lines`, `flag_dw`) from history tracking ensures only real functional changes (e.g., `glaa` zeroings or `glre = 'V'` reversals) open a new `__START_AT`/`__END_AT` interval.
-4. **Intra-Batch Duplicates:** Always deduplicate duplicate identical keys within a micro-batch deterministically (`Window.partitionBy(*keys).orderBy(...)`) before merging.
+4. **Coalescing Technical Re-emissions:** Upstream exports frequently re-emit unchanged rows across later dates/files. Excluding non-functional extract metadata (`export_date`, `csv_filename`, `csv_row_num`, `extract_year`, `extract_month`, `extract_day`) from history tracking ensures only real functional changes (e.g., `glaa` amounts or `glre = 'V'` reversals) open a new `__START_AT`/`__END_AT` interval.
+5. **Intra-Batch Duplicates:** Always deduplicate duplicate identical keys within a micro-batch deterministically (`Window.partitionBy(*keys).orderBy(...)`) before merging.
 
 ---
 
