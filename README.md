@@ -88,6 +88,11 @@ these companies.
   [`mds-in-a-box` `001-scd2-w-delta`](https://github.com/data-engineering-helpers/mds-in-a-box/tree/main/lakehouse-use-cases-w-spark-ecosystem/001-scd2-w-delta).
 * [GitHub - AI Helpers / AI Skills curated - `spark-sdp-auto-cdc-scd2` skill set](https://github.com/ai-helpers/ai-skills-curated/tree/main/agents/skills/spark-sdp-auto-cdc-scd2)
 
+##### PostgreSQL Local Server & Database/User Provisioning
+
+* [`postgresql-local-server`](https://github.com/ai-helpers/ai-skills-curated/tree/main/agents/skills/postgresql-local-server) — install, configure, and run local PostgreSQL on macOS (Homebrew), Fedora/RHEL (`dnf` + `systemd` + SELinux), and Ubuntu/Debian (`apt` + `systemd`).
+* [`postgresql-db-user-setup`](https://github.com/ai-helpers/ai-skills-curated/tree/main/agents/skills/postgresql-db-user-setup) — provision PostgreSQL databases, roles, schemas, and privileges (including Unity Catalog `ucdb`/`ucdba`, Iceberg, SQLMesh, Airflow, OpenTREP, and UUID service principals).
+
 ### Data Engineering Helpers
 
 * [Data Engineering Helpers - Knowledge Sharing - AI Skills](https://github.com/data-engineering-helpers/ks-cheat-sheets/blob/main/ai/rules-skills/)
