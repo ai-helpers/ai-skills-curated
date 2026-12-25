@@ -46,8 +46,8 @@ This skill covers building, configuring, and validating **Slowly Changing Dimens
 | Layer | Package / Coordinate | Notes |
 |---|---|---|
 | **Python runtime** | `pyspark[connect,sql,pipelines,pandas_on_spark]==4.3.0`, `delta-spark==4.5.0` | Install with `uv sync --python 3.12` |
-| **Delta Lake (Spark 4.3)** | `io.delta:delta-spark_4.3_2.13:4.5.0` | Spark Connect uses `delta-connect-server_4.3_2.13:4.5.0` + `delta-connect-client_4.3_2.13:4.5.0` + `com.google.protobuf:protobuf-java:3.24.4` |
-| **Unity Catalog (0.8.0)** | `io.unitycatalog:unitycatalog-spark_4.3_2.13:0.8.0` | **Important:** UC `>= 0.6` publishes Spark-minor-versioned coordinates (`unitycatalog-spark_4.3_2.13`, not `_2.13`) |
+| **Delta Lake (Spark 4.3)** | `io.delta:delta-spark_4.3_2.13:4.5.0` | Spark Connect uses `delta-connect-server_4.3_2.13:4.5.0` + `delta-connect-client_4.3_2.13:4.5.0` + `com.google.protobuf:protobuf-java:3.25.5` (required by Delta 4.5.0's `MapFieldReflectionAccessor`; `3.24.4` fails with `ClassNotFoundException`) |
+| **Unity Catalog (0.8.0)** | `io.unitycatalog:unitycatalog-spark_4.3_2.13:0.8.0` | **Important:** UC `>= 0.6` publishes Spark-minor-versioned coordinates (`unitycatalog-spark_4.3_2.13`, not `_2.13`); pair with a `0.8.0` UC server (optionally PostgreSQL-backed via [`postgresql-db-user-setup`](../postgresql-db-user-setup/SKILL.md)) |
 | **Local UC Catalog Config** | `spark.sql.catalog.<cat>=io.unitycatalog.spark.UCSingleCatalog` | Paired with `.uri=http://localhost:8080`, `.token=""`, and `SupportsRowLevelOperations`-compatible catalog tables |
 
 ---
