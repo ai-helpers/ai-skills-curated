@@ -33,6 +33,11 @@ This skill covers building, configuring, and validating **Slowly Changing Dimens
 * **Runnable Reference Implementation (`mds-in-a-box`):**
   * [`data-engineering-helpers/mds-in-a-box` — `001-scd2-w-delta`](https://github.com/data-engineering-helpers/mds-in-a-box/tree/main/lakehouse-use-cases-w-spark-ecosystem/001-scd2-w-delta) (includes checked-in comma-CSV samples for Customer & **JDE EnterpriseOne `F0901`/`F0911`**)
   * [`000-data-setup`](https://github.com/data-engineering-helpers/mds-in-a-box/tree/main/lakehouse-use-cases-w-spark-ecosystem/000-data-setup) (deterministic dataset generators)
+* **Local JDE E1 Functional Reference Snapshots ([`reference/`](reference/README.md)):**
+  * [`reference/jde-enterpriseone.md`](reference/jde-enterpriseone.md) — JDE module/table taxonomy (`F00xx`, `F0101`, `F03Bxx`, `F04xx`, `F09xx`, `F4008`) & extract layout
+  * [`reference/f0901-account-master.md`](reference/f0901-account-master.md) — Chart of Accounts (`F0901`), Balances (`F0902`), and per-backend join keys
+  * [`reference/f0911-account-ledger.md`](reference/f0911-account-ledger.md) & [`reference/f0911-account-ledger-details.md`](reference/f0911-account-ledger-details.md) — `F0911` functional semantics and 141-column schema snapshot
+  * [`reference/ATTRIBUTION.md`](reference/ATTRIBUTION.md) — upstream credits and license/copyright notices (Oracle Docs & ERPRef)
 
 ---
 
