@@ -111,8 +111,8 @@ TRACK HISTORY ON * EXCEPT (export_date, csv_filename, csv_row_num, extract_year,
 ERP general ledgers exhibit patterns that break naive CDC pipelines. Standard public naming reserves the word **delta** strictly for **Delta Lake**, using **full** / **initial** (`init`) / **incremental** (`inc`) for extract exports:
 
 1. **Snapshot Master vs. Incremental Ledger:**
-   * `F0901` (Account Master): small dimension refreshed by full snapshots (`e1-f0901-full-YYYY-MM-DD-NNNNNN.csv` — columns `gmaid`, `gmco`, `gmmcu`, `gmobj`, `gmsub`, `gmdl01`, `gmpec`, `gmcrcd`).
-   * `F0911` (Account Ledger): multi-key change log keyed by the 8-column composite identity `(bck_sys, gldgj, glkco, gldct, gldoc, gljeln, gllt, glextl)`, where `bck_sys` identifies the backend ERP instance.
+   * `F0901` (Account Master): small dimension refreshed per backend system via full snapshots (`bck-sys=<bck-sys-id>/extract-year=YYYY/extract-month=MM/extract-day=DD/e1-f0901-<bck-sys-id>-full-YYYY-MM-DD-NNNNNN.csv` — columns `bck_sys`, `gmaid`, `gmco`, `gmmcu`, `gmobj`, `gmsub`, `gmdl01`, `gmpec`, `gmcrcd`).
+   * `F0911` (Account Ledger): multi-key change log keyed by the 8-column composite identity `(bck_sys, gldgj, glkco, gldct, gldoc, gljeln, gllt, glextl)`, where `bck_sys` identifies the backend ERP instance (matching `F0901.bck_sys` when joining on `F0911.glaid = F0901.gmaid`).
 2. **Public Comma-CSV Extract Layout:**
    * Uncompressed comma-delimited (`,`) CSV exports under `bck-sys=<bck-sys-id>/extract-year=YYYY/extract-month=MM/extract-day=DD/e1-f0911-<bck-sys-id>-{init,inc}-YYYY-MM-DD-NNNNNN.csv`.
    * Git-friendly small CSVs allow direct online rendering and inspection.
