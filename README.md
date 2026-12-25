@@ -14,6 +14,7 @@
         * [Managing Python projects with uv](#managing-python-projects-with-uv)
         * [OpenTREP](#opentrep)
         * [Finance Coach](#finance-coach)
+        * [Spark Declarative Pipelines (`AUTO CDC`) & SCD2](#spark-declarative-pipelines-auto-cdc--scd2)
     * [Data Engineering Helpers](#data-engineering-helpers)
   * [Getting started](#getting-started)
     * [List the skills already installed](#list-the-skills-already-installed)
@@ -77,6 +78,15 @@ these companies.
   It pulls transactions via EU open banking (PSD2), stores data locally in SQLCipher,
   redacts sensitive PII, and exposes read-only analytical tools over MCP.
 * [GitHub - AI Helpers / AI Skills curated - `finance-coach` skill set](https://github.com/ai-helpers/ai-skills-curated/tree/main/agents/skills/finance-coach)
+
+##### Spark Declarative Pipelines (`AUTO CDC`) & SCD2
+
+* End-to-end SCD Type 2 patterns on **Apache Spark 4.3+**, **Delta Lake 4.5.0**, and
+  **Unity Catalog 0.8.0** (including **JDE EnterpriseOne `F0901` & `F0911`**) based on the
+  [`AUTO CDC` SCD Type 2 specification](https://spark.apache.org/docs/latest/declarative-pipelines-programming-guide.html#scd-type-2-keeping-history),
+  [Open Lakehouse](https://openlakehouse.io/), and
+  [`mds-in-a-box` `001-scd2-w-delta`](https://github.com/data-engineering-helpers/mds-in-a-box/tree/main/lakehouse-use-cases-w-spark-ecosystem/001-scd2-w-delta).
+* [GitHub - AI Helpers / AI Skills curated - `spark-sdp-auto-cdc-scd2` skill set](https://github.com/ai-helpers/ai-skills-curated/tree/main/agents/skills/spark-sdp-auto-cdc-scd2)
 
 ### Data Engineering Helpers
 
