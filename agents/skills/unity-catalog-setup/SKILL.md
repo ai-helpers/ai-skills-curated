@@ -5,7 +5,7 @@ license: MIT
 compatibility: "macOS Homebrew or a Unity Catalog Git checkout; Java and build tools required by the selected release"
 metadata:
   author: ai-helpers
-  version: "0.1.0"
+  version: "0.1.1"
   keywords:
     - unity-catalog
     - macos
@@ -72,6 +72,28 @@ Check for port conflicts with `lsof -nP -iTCP:8081 -sTCP:LISTEN`. Port 8080 can
 already be used by services such as SeaweedFS; if 8081 is occupied, choose a
 different free port and configure all clients and pipeline files consistently.
 
+`brew services start` reporting success means launchd accepted the job, not
+that UC is running. Check `brew services info unitycatalog` and the API. If it
+shows `Loaded: yes` but `Running: no`, inspect the loaded job:
+
+```bash
+launchctl print "gui/$(id -u)/sh.brew.unitycatalog" |
+  grep -E 'state =|last exit code|working directory =|path ='
+```
+
+In the reference PostgreSQL profile, exit 78 with `spawn failed` can mean
+`/opt/homebrew/etc/unitycatalog-pg` does not exist. Create its working
+directory and private configuration before starting the service; check the
+loaded plist's actual working directory rather than relying solely on Homebrew's
+formula defaults. If the job launched but exited, inspect its configured
+logs and check the Hibernate driver, database access, and schema readiness.
+After correcting the configuration, restart with the same custom file and
+verify the API again:
+
+```bash
+brew services restart unitycatalog --file=/absolute/path/to/custom.plist
+```
+
 ### Git checkout
 
 Clone [unitycatalog/unitycatalog](https://github.com/unitycatalog/unitycatalog)
@@ -110,11 +132,14 @@ file-based passwords are deprecated. PostgreSQL's `.pgpass` works for `psql`,
 not for UC's JDBC connection. A local `trust` rule does not validate passwords.
 
 For UC releases with schema migration support, check the release's upgrade
-documentation. On an empty new schema, the installed release may require
+documentation. Where supported, run `bin/start-uc-server --check-schema` from
+the PostgreSQL working directory to inspect readiness without upgrading. On an
+empty new schema, the installed release may require
 `bin/start-uc-server --upgrade-schema` from the PostgreSQL working directory
 before starting the server. An existing database needs a verified backup and a
 compatible upgrade plan first. Switching connection settings does not migrate
-H2 catalog contents; H2 and PostgreSQL are separate metadata stores.
+H2 catalog contents; H2 and PostgreSQL are separate metadata stores, so a newly
+initialized PostgreSQL catalog starts empty.
 
 Verify the server's target and port, then list catalogs using
 `bin/uc catalog list --server http://localhost:8081`. The reference Spark
