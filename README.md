@@ -15,6 +15,8 @@
         * [OpenTREP](#opentrep)
         * [Finance Coach](#finance-coach)
         * [Spark Declarative Pipelines (`AUTO CDC`) & SCD2](#spark-declarative-pipelines-auto-cdc--scd2)
+        * [Unity Catalog setup](#unity-catalog-setup)
+        * [PostgreSQL Local Server & Database/User Provisioning](#postgresql-local-server--databaseuser-provisioning)
     * [Data Engineering Helpers](#data-engineering-helpers)
   * [Getting started](#getting-started)
     * [List the skills already installed](#list-the-skills-already-installed)
@@ -87,6 +89,10 @@ these companies.
   [Open Lakehouse](https://openlakehouse.io/), and
   [`mds-in-a-box` `001-scd2-w-delta`](https://github.com/data-engineering-helpers/mds-in-a-box/tree/main/lakehouse-use-cases-w-spark-ecosystem/001-scd2-w-delta).
 * [GitHub - AI Helpers / AI Skills curated - `spark-sdp-auto-cdc-scd2` skill set](https://github.com/ai-helpers/ai-skills-curated/tree/main/agents/skills/spark-sdp-auto-cdc-scd2)
+
+##### Unity Catalog setup
+
+* [`unity-catalog-setup`](https://github.com/ai-helpers/ai-skills-curated/tree/main/agents/skills/unity-catalog-setup) — set up Unity Catalog from Homebrew or a Git checkout, including ports and H2/PostgreSQL backends.
 
 ##### PostgreSQL Local Server & Database/User Provisioning
 
