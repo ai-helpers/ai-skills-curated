@@ -97,11 +97,13 @@ dp.create_auto_cdc_flow(
 )
 ```
 
-### SQL (`CREATE STREAMING TABLE ... FLOW AUTO CDC`)
+### SQL (`CREATE STREAMING TABLE` + `CREATE FLOW ... AS AUTO CDC INTO`)
 
 ```sql
-CREATE STREAMING TABLE f_e1_f0911_scd2_auto_cdc
-FLOW AUTO CDC
+CREATE STREAMING TABLE f_e1_f0911_scd2_auto_cdc;
+
+CREATE FLOW f_e1_f0911_scd2_auto_cdc_flow AS
+AUTO CDC INTO f_e1_f0911_scd2_auto_cdc
 FROM STREAM(f_e1_f0911_raw_stream)
 KEYS (bck_sys, gldgj, glkco, gldct, gldoc, gljeln, gllt, glextl)
 SEQUENCE BY export_date
@@ -132,6 +134,7 @@ ERP general ledgers exhibit patterns that break naive CDC pipelines. Standard pu
 
 1. **`spark-pipeline.yml` Storage URI:** Spark 4.3 rejects bare paths; `storage:` must use an explicit scheme (`file:///abs/path/to/storage`).
 2. **macOS / VPN Bind Error (`BindException`):** Set `SPARK_LOCAL_IP=127.0.0.1` alongside `spark.driver.host=127.0.0.1` and `spark.driver.bindAddress=127.0.0.1`.
-3. **DSv2 `SupportsRowLevelOperations` Requirement:**
+3. **DSv2 `SupportsRowLevelOperations` Requirement & Open-Source Delta 4.5 Workaround:**
    * `AUTO CDC` requires a catalog/table provider implementing DSv2 `SupportsRowLevelOperations` (for example Apache Iceberg or Databricks Lakeflow) with persistent catalog metadata between runs.
-   * With open-source **Delta Lake `4.5.0`** (`DeltaCatalog`), default streaming tables fail at runtime with `AUTOCDC_TARGET_DOES_NOT_SUPPORT_MERGE`. Enabling `DeltaV2TransactionalCatalog` (`spark.databricks.delta.v2.enableMode=STRICT`, `spark.databricks.delta.v2.transactions.enabled=true`) unlocks DSv2 registration, though full `AUTO CDC` micro-batch `ReplaceData` currently hits an upstream Catalyst `MISSING_ATTRIBUTES` issue on DeltaV2 auxiliary state tables; validate graphs with `spark-pipelines dry-run` locally and use deterministic `DeltaTable.merge()` (`@dp.foreach_batch_sink` or batch jobs) when targeting OSS Delta `4.5.0` until resolved upstream.
+   * With open-source **Delta Lake `4.5.0`** (`DeltaTableV2` implements `Table, SupportsWrite, V2TableWithV1Fallback`, not `SupportsRowLevelOperations`), `spark-pipelines run` fails with `AUTOCDC_TARGET_DOES_NOT_SUPPORT_MERGE` (and OSS `pyspark==4.3.0` does not provide `@dp.foreach_batch_sink`).
+   * **Runnable OSS workaround (`sdp-006-jde-e1-scd2` in Python & SQL):** Keep `AUTO CDC` reference specs (`sdp-007-jde-e1-auto-cdc`, validated via `spark-pipelines dry-run`) separate from runnable `transformations/` globs; for runnable open-source SDP execution on Spark 4.3 + Delta 4.5 + Unity Catalog, ingest streaming Bronze via `@dp.table` and compute coalesced SCD Type 2 (`__START_AT`, `__END_AT`, `is_latest`) in `@dp.materialized_view` (Python) and `CREATE MATERIALIZED VIEW` (SQL), or use batch `DeltaTable.merge()`. When referencing upstream pipeline datasets in Python over Spark Connect, avoid eager schema RPCs like `.drop(...)` inside `@dp.materialized_view` definitions (project with `.select(...)`), list transformation files explicitly in `libraries:` so streaming sources register cleanly, and pass static configs (`spark.sql.extensions`) on Spark Connect server / CLI `--conf` flags rather than `spark-pipeline.yml`.
