@@ -5,7 +5,7 @@ license: MIT
 compatibility: "macOS Homebrew or a Unity Catalog Git checkout; Java and build tools required by the selected release"
 metadata:
   author: ai-helpers
-  version: "0.1.1"
+  version: "0.1.2"
   keywords:
     - unity-catalog
     - macos
@@ -107,6 +107,20 @@ bin/uc catalog list --server http://localhost:8081
 
 The local source tree's build artifacts and `etc/` configuration are separate
 from Homebrew's. Inspect them before switching between installations.
+If the source checkout's `bin/uc` fails with `NoClassDefFoundError` for
+`org/apache/commons/cli/ParseException`, use the installed Homebrew CLI or build
+the checkout's matching release. In the reference example, select Homebrew
+explicitly with `make list-uc UC_DIR="$(brew --prefix unitycatalog)"`.
+
+The UC 0.8.0 CLI's default table formatter can fail on wide Spark table schemas.
+Request JSON and select the fields needed for a compact list instead:
+
+```bash
+UC="$(brew --prefix unitycatalog)/bin/uc"
+result=$("$UC" table list --server http://localhost:8081 \
+  --catalog unityxt --schema bronze --output json) &&
+  printf '%s\n' "$result" | jq -r '.[] | [.name, .table_type, .data_source_format] | @tsv'
+```
 
 ## PostgreSQL instead of H2
 
@@ -144,6 +158,14 @@ initialized PostgreSQL catalog starts empty.
 Verify the server's target and port, then list catalogs using
 `bin/uc catalog list --server http://localhost:8081`. The reference Spark
 example also needs the same endpoint in its Spark and SDP configurations.
+An incompatible existing schema may fail `--check-schema`; do not run an
+upgrade or delete it as a shortcut. Preserve it and follow the release's
+documented migration and backup process, or use a separate empty test schema.
+
+Check listener addresses and authentication before using this setup on a shared
+or untrusted network. A development server may listen on all interfaces with
+authorization disabled; local PostgreSQL `trust` authentication likewise does
+not verify passwords. Restrict exposure or enable appropriate authentication.
 
 ## References
 

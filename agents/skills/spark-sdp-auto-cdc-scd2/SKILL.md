@@ -5,7 +5,7 @@ license: MIT
 compatibility: "Requires: Java 21+, Python 3.12, uv, pyspark[connect,sql,pipelines]==4.3.0, delta-spark==4.5.0"
 metadata:
   author: ai-helpers
-  version: "0.2.0"
+  version: "0.2.1"
   keywords:
     - spark
     - declarative-pipelines
@@ -133,7 +133,7 @@ ERP general ledgers exhibit patterns that break naive CDC pipelines. Standard pu
 ## Local Validation & Runtime Caveats
 
 1. **`spark-pipeline.yml` Storage URI:** Spark 4.3 rejects bare paths; `storage:` must use an explicit scheme (`file:///abs/path/to/storage`).
-2. **macOS / VPN Bind Error (`BindException`):** Set `SPARK_LOCAL_IP=127.0.0.1` alongside `spark.driver.host=127.0.0.1` and `spark.driver.bindAddress=127.0.0.1`.
+2. **macOS / VPN Bind Error (`BindException`):** For local Spark Connect, set `SPARK_LOCAL_IP=127.0.0.1` alongside `spark.driver.host=127.0.0.1` and `spark.driver.bindAddress=127.0.0.1`. The standalone customer generator behind `make init-datasets` can fail with the same `sparkDriver` bind error; `SPARK_LOCAL_IP=127.0.0.1 make init-datasets` resolves the reproduced failure. This target overwrites generated datasets, so inspect its output paths before running it; reproduce in isolated storage if existing data must be preserved.
 3. **DSv2 `SupportsRowLevelOperations` Requirement & Open-Source Delta 4.5 Workaround:**
    * `AUTO CDC` requires a catalog/table provider implementing DSv2 `SupportsRowLevelOperations` (for example Apache Iceberg or Databricks Lakeflow) with persistent catalog metadata between runs.
    * With open-source **Delta Lake `4.5.0`** (`DeltaTableV2` implements `Table, SupportsWrite, V2TableWithV1Fallback`, not `SupportsRowLevelOperations`), `spark-pipelines run` fails with `AUTOCDC_TARGET_DOES_NOT_SUPPORT_MERGE` (and OSS `pyspark==4.3.0` does not provide `@dp.foreach_batch_sink`).
