@@ -1,6 +1,7 @@
 import json
 import contextlib
 import io
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -39,6 +40,63 @@ class TabExportTests(unittest.TestCase):
         note = export.make_note(page, self.captured)
         self.assertIn('topic: "example.com"', note)
         self.assertIn("tags: []", note)
+
+    def test_qlever_note_preserves_active_query_and_name(self):
+        page = {
+            **self.page, "url": "https://wikidata.qlever.dev/wikidata",
+            "site_data": {"type": "qlever-wikidata", "name": "German cities with their German names",
+                          "query": "SELECT ?name WHERE {\n  ?city rdfs:label ?name .\n}\n# ```"},
+        }
+        note = export.make_note(page, self.captured)
+        self.assertIn("useful article", note)
+        self.assertIn("## German cities with their German names", note)
+        self.assertIn("````sparql\nSELECT ?name WHERE {\n", note)
+        self.assertIn("# ```\n````", note)
+
+    def test_qlever_missing_query_fails_without_writing_an_incomplete_note(self):
+        page = {**self.page, "url": "https://wikidata.qlever.dev/wikidata"}
+        with self.assertRaisesRegex(RuntimeError, "QLever active query is unavailable"):
+            export.make_note(page, self.captured)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is needed to exercise browser JavaScript")
+    def test_qlever_capture_selects_only_active_wikidata_tab(self):
+        harness = r"""
+const capture = process.argv[1];
+const scenario = process.argv[2];
+const state = {backends: {
+  wikidata: {activeTabId: "tab-2", tabs: [
+    {id: "tab-1", name: "Other", content: "SELECT * {}"},
+    {id: "tab-2", name: "German cities", content: "SELECT ?city\nWHERE {}"}
+  ]},
+  other: {activeTabId: "tab-3", tabs: [{id: "tab-3", name: "Private", content: "secret"}]}
+}};
+global.Node = {ELEMENT_NODE: 1, TEXT_NODE: 3};
+global.CSS = {escape: value => value};
+global.location = scenario === "other"
+  ? {hostname: "example.com", pathname: "/wikidata", href: "https://example.com/wikidata"}
+  : {hostname: "wikidata.qlever.dev", pathname: "/wikidata", href: "https://wikidata.qlever.dev/wikidata"};
+global.localStorage = {getItem: key => {
+  if (scenario === "other") throw Error("Must not read storage on another site");
+  return scenario === "missing" ? null : JSON.stringify(state);
+}};
+global.document = {contentType: "text/html", title: "Qlue-UI", head: null, body: null,
+  querySelector: selector => selector === '#tabBar [data-tab-name="tab-2"]'
+    ? {classList: {contains: name => name === "font-bold"}} : null};
+console.log(eval(capture));
+"""
+        result = subprocess.run(["node", "-e", harness, export.CAPTURE_JS], text=True,
+                                capture_output=True, check=True)
+        data = json.loads(result.stdout)
+        self.assertEqual(data["site_data"], {"type": "qlever-wikidata", "name": "German cities",
+                                             "query": "SELECT ?city\nWHERE {}"})
+        self.assertNotIn("secret", result.stdout)
+        other = subprocess.run(["node", "-e", harness, export.CAPTURE_JS, "other"],
+                               text=True, capture_output=True, check=True)
+        self.assertIsNone(json.loads(other.stdout)["site_data"])
+        missing = subprocess.run(["node", "-e", harness, export.CAPTURE_JS, "missing"],
+                                 text=True, capture_output=True)
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("QLever active query is unavailable", missing.stderr)
 
     def test_preserves_mathml_latex_and_surrounding_text(self):
         page = {**self.page, "html": r'''<html><body><article><p>The core equation

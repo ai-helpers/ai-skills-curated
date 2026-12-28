@@ -121,10 +121,33 @@ CAPTURE_JS = r'''(() => {
     }
     const headHTML = headClone ? headClone.outerHTML : "<head></head>";
     const bodyHTML = document.body ? serializeNode(document.body) : "<body></body>";
+    let siteData = null;
+    if (location.hostname === "wikidata.qlever.dev" &&
+        location.pathname.replace(/\/+$/, "") === "/wikidata") {
+        let state;
+        try {
+            state = JSON.parse(localStorage.getItem("QLeverUI tabs"));
+        } catch (_err) {
+            throw new Error("Cannot read QLever query state; no note was written.");
+        }
+        const backend = state && state.backends && state.backends.wikidata;
+        const active = backend && Array.isArray(backend.tabs) &&
+            backend.tabs.find(tab => tab.id === backend.activeTabId);
+        const activeElement = active && document.querySelector(
+            `#tabBar [data-tab-name="${CSS.escape(active.id)}"]`
+        );
+        if (!active || typeof active.name !== "string" ||
+            typeof active.content !== "string" || !active.content.trim() ||
+            !activeElement || !activeElement.classList.contains("font-bold")) {
+            throw new Error("QLever active query is unavailable; wait for it to load and retry.");
+        }
+        siteData = {type: "qlever-wikidata", name: active.name, query: active.content};
+    }
     return JSON.stringify({
         title: document.title,
         url: location.href,
-        html: `<html>${headHTML}${bodyHTML}</html>`
+        html: `<html>${headHTML}${bodyHTML}</html>`,
+        site_data: siteData
     });
 })()'''
 
@@ -147,6 +170,7 @@ on run argv
         if (count of matches) is 0 then error "No open Chrome tab matches the exact URL."
         if (count of matches) is greater than 1 then error "Multiple Chrome tabs match the URL; close duplicates before exporting."
         if pdfData is not "" then return pdfData
+        if targetURL starts with "https://wikidata.qlever.dev/wikidata" then delay 1
         return execute (item 1 of matches) javascript captureJS
     end tell
 end run
@@ -321,7 +345,7 @@ def preserve_math(source):
     return html.tostring(tree, encoding="unicode")
 
 
-def extract_content(source, url):
+def extract_content(source, url, allow_empty=False):
     tree = html.fromstring(preserve_math(source))
     tree.make_links_absolute(url, resolve_base_href=True)
     for element in list(tree.iterdescendants()):
@@ -371,6 +395,8 @@ def extract_content(source, url):
             favor_recall=True,
         )
     if not content or not content.strip():
+        if allow_empty:
+            return ""
         raise RuntimeError("No readable page content was extracted; no note was written.")
     return content
 
@@ -419,7 +445,23 @@ def extract_linkedin_messaging(tree):
 def make_note(page, captured, topic="", tags="", source_url="", queue_id=""):
     pdf = page.get("content_type") == "application/pdf"
     metadata = None if pdf else trafilatura.extract_metadata(page["html"], default_url=page["url"])
-    content = "Original PDF saved alongside this note; no text extraction was performed." if pdf else extract_content(page["html"], page["url"])
+    site_data = page.get("site_data")
+    if pdf:
+        content = "Original PDF saved alongside this note; no text extraction was performed."
+    elif urlparse(page["url"]).hostname == "wikidata.qlever.dev" and urlparse(page["url"]).path.rstrip("/") == "/wikidata":
+        if (not isinstance(site_data, dict) or site_data.get("type") != "qlever-wikidata"
+                or not isinstance(site_data.get("name"), str) or not site_data["name"].strip()
+                or not isinstance(site_data.get("query"), str) or not site_data["query"].strip()):
+            raise RuntimeError("QLever active query is unavailable; no note was written.")
+        name = site_data["name"].replace("\n", " ").replace("\r", " ").strip()
+        query = site_data["query"]
+        longest_fence = max((len(match) for match in re.findall(r"`+", query)), default=0)
+        fence = "`" * max(3, longest_fence + 1)
+        query_section = f"## {name}\n\n{fence}sparql\n{query.rstrip()}\n{fence}"
+        content = extract_content(page["html"], page["url"], allow_empty=True)
+        content = "\n\n".join(part for part in (content, query_section) if part)
+    else:
+        content = extract_content(page["html"], page["url"])
     categories = (metadata.categories or []) if metadata else []
     detected_tags = (metadata.tags or []) if metadata else []
     tag_list = [tag.strip() for tag in tags.split(",") if tag.strip()] if tags else detected_tags
