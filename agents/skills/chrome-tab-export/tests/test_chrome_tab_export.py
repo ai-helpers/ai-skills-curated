@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from urllib.error import URLError
 from datetime import datetime, timezone
+from email.message import Message
 from pathlib import Path
 from unittest.mock import patch
 
@@ -40,6 +41,77 @@ class TabExportTests(unittest.TestCase):
         note = export.make_note(page, self.captured)
         self.assertIn('topic: "example.com"', note)
         self.assertIn("tags: []", note)
+
+    @patch.object(export, "build_opener")
+    def test_prefers_native_markdown_without_html_conversion(self, opener):
+        response = opener.return_value.open.return_value.__enter__.return_value
+        response.headers = Message()
+        response.headers["Content-Type"] = "text/markdown; charset=utf-8"
+        response.read.return_value = b"---\ntitle: Source metadata\n---\n# Native documentation\n\n```sql\nSELECT 1;\n```\n"
+        page = export.prefer_markdown({**self.page, "url": "https://example.com/docs/?lang=en#setup"})
+        self.assertEqual(page["markdown_url"], "https://example.com/docs.md?lang=en")
+        request = opener.return_value.open.call_args.args[0]
+        self.assertEqual(request.full_url, page["markdown_url"])
+        self.assertEqual(opener.return_value.open.call_args.kwargs["timeout"], 8)
+        with patch.object(export, "extract_content", side_effect=AssertionError("must not convert Markdown")):
+            note = export.make_note(page, self.captured, "Docs", "native", queue_id="request")
+        self.assertIn('url: "https://example.com/docs/?lang=en#setup"', note)
+        self.assertIn('markdown_url: "https://example.com/docs.md?lang=en"', note)
+        self.assertIn('queue_id: "request"', note)
+        self.assertIn("# Native documentation\n\n```sql\nSELECT 1;\n```", note)
+        self.assertNotIn("Source metadata", note)
+
+    @patch.object(export, "build_opener")
+    def test_markdown_probe_rejects_bad_responses_and_keeps_captured_page(self, opener):
+        response = opener.return_value.open.return_value.__enter__.return_value
+        cases = [
+            ("text/html", b"<html><h1>Not found</h1></html>"),
+            ("text/plain", b"<html><body>Log in</body></html>"),
+            ("text/markdown", b"# Login\n<script>location='login'</script>"),
+            ("text/markdown", b""),
+            ("text/plain", b"Not found"),
+            ("text/markdown", b"# Too large\n" + b"x" * (2 * 1024 * 1024)),
+            ("text/markdown", b"# Invalid encoding\n\xff"),
+        ]
+        for media_type, body in cases:
+            with self.subTest(media_type=media_type, body=body[:40]):
+                response.headers = Message()
+                response.headers["Content-Type"] = media_type
+                response.read.return_value = body
+                with contextlib.redirect_stderr(io.StringIO()) as errors:
+                    self.assertIs(export.prefer_markdown(self.page), self.page)
+                self.assertIn("using captured page", errors.getvalue())
+        opener.return_value.open.side_effect = URLError("404 Not Found")
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertIs(export.prefer_markdown(self.page), self.page)
+        self.assertIsNone(export.NoMarkdownRedirects().redirect_request(
+            None, None, 302, "Found", {}, "https://example.com/login"))
+
+    @patch.object(export, "build_opener")
+    def test_pdf_and_interactive_captures_do_not_probe_markdown(self, opener):
+        for page in ({**self.page, "content_type": "application/pdf"},
+                     {**self.page, "site_data": {"type": "qlever-wikidata"}}):
+            self.assertIs(export.prefer_markdown(page), page)
+        opener.assert_not_called()
+
+    @patch.object(export, "fetch_tab")
+    @patch.object(export, "build_opener")
+    def test_command_writes_native_markdown_with_queue_identity(self, opener, fetch):
+        fetch.return_value = self.page
+        response = opener.return_value.open.return_value.__enter__.return_value
+        response.headers = Message()
+        response.headers["Content-Type"] = "text/plain; charset=utf-8"
+        response.read.return_value = b"# Native page\n\nNative Markdown **formatting**.\n"
+        with tempfile.TemporaryDirectory() as temp, contextlib.redirect_stdout(io.StringIO()) as output:
+            with patch.object(export, "extract_content", side_effect=AssertionError("HTML conversion called")):
+                self.assertEqual(export.main([
+                    self.page["url"], "--notes-dir", temp, "--json",
+                    "--queue-id", "0123456789abcdef0123456789abcdef",
+                ]), 0)
+            note = Path(json.loads(output.getvalue())["note"]).read_text()
+        self.assertIn('markdown_url: "https://example.com/article.md"', note)
+        self.assertIn('queue_id: "0123456789abcdef0123456789abcdef"', note)
+        self.assertIn("Native Markdown **formatting**.", note)
 
     def test_qlever_note_preserves_active_query_and_name(self):
         page = {
@@ -382,8 +454,9 @@ console.log(eval(capture));
         self.assertEqual(save_pdf.call_args.args[0], page)
         self.assertEqual(save_pdf.call_args.kwargs["topic"], "Papers")
 
+    @patch.object(export, "prefer_markdown", side_effect=lambda page: page)
     @patch.object(export, "open_and_fetch_tab")
-    def test_json_cli_contract_records_queue_and_redirect(self, fetch):
+    def test_json_cli_contract_records_queue_and_redirect(self, fetch, markdown):
         fetch.return_value = self.page
         entry_id = "0123456789abcdef0123456789abcdef"
         with tempfile.TemporaryDirectory() as temp, contextlib.redirect_stdout(io.StringIO()) as output:

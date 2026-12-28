@@ -20,9 +20,9 @@ import tempfile
 import unicodedata
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import parse_qsl, unquote, urlparse, urlsplit
+from urllib.parse import parse_qsl, unquote, urlparse, urlsplit, urlunsplit
 from urllib.error import URLError
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 import trafilatura
 from lxml import html
@@ -321,6 +321,47 @@ def filename_title(note, page):
     return title
 
 
+class NoMarkdownRedirects(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def prefer_markdown(page):
+    """Try a public Markdown counterpart without changing the captured tab."""
+    if page.get("content_type") == "application/pdf" or page.get("site_data"):
+        return page
+    parsed = urlsplit(validate_url(page["url"]))
+    path = parsed.path.rstrip("/")
+    if not path:
+        return page
+    candidate = urlunsplit((parsed.scheme, parsed.netloc,
+                           path if path.endswith(".md") else path + ".md",
+                           parsed.query, ""))
+    limit = 2 * 1024 * 1024
+    try:
+        request = Request(candidate, headers={"Accept": "text/markdown, text/plain;q=0.9",
+                                              "User-Agent": "chrome-tab-export/1.0"})
+        with build_opener(NoMarkdownRedirects()).open(request, timeout=8) as response:
+            media_type = response.headers.get_content_type()
+            if media_type not in {"text/markdown", "text/x-markdown", "text/plain"}:
+                raise ValueError(f"response type is {media_type}, not Markdown")
+            body = response.read(limit + 1)
+            if len(body) > limit:
+                raise ValueError("Markdown exceeds the 2 MiB limit")
+            content = body.decode(response.headers.get_content_charset() or "utf-8-sig")
+        if (not content.strip()
+                or re.search(r"<!doctype\s+html|<\s*(?:html|head|body|script)(?:\s|>)", content, re.I)):
+            raise ValueError("empty or HTML response")
+        # Source front matter must not become a second metadata block in the note.
+        content = re.sub(r"\A---\r?\n.*?\r?\n---(?:\r?\n|$)", "", content, count=1, flags=re.S)
+        if not re.search(r"^#\s+\S", content, re.M):
+            raise ValueError("response has no Markdown document heading")
+    except (URLError, OSError, ValueError, LookupError) as exc:
+        print(f"Markdown counterpart unavailable ({exc}); using captured page.", file=sys.stderr)
+        return page
+    return {**page, "markdown": content, "markdown_url": candidate}
+
+
 def preserve_math(source):
     tree = html.fromstring(source)
     for math in tree.xpath("//math"):
@@ -452,6 +493,8 @@ def make_note(page, captured, topic="", tags="", source_url="", queue_id=""):
     site_data = page.get("site_data")
     if pdf:
         content = "Original PDF saved alongside this note; no text extraction was performed."
+    elif "markdown" in page:
+        content = page["markdown"]
     elif (urlparse(page["url"]).hostname == "wikidata.qlever.dev"
           and (urlparse(page["url"]).path == "/wikidata"
                or urlparse(page["url"]).path.startswith("/wikidata/"))):
@@ -486,6 +529,8 @@ def make_note(page, captured, topic="", tags="", source_url="", queue_id=""):
         fields["queue_id"] = queue_id
     if pdf:
         fields["content_type"] = "application/pdf"
+    if "markdown_url" in page:
+        fields["markdown_url"] = page["markdown_url"]
     frontmatter = "\n".join(f"{key}: {json.dumps(value, ensure_ascii=False)}" for key, value in fields.items())
     return f"---\n{frontmatter}\n---\n\n{content.strip()}\n"
 
@@ -566,6 +611,7 @@ def main(argv=None):
         validate_url(args.url)
         page = open_and_fetch_tab(args.url) if args.open else fetch_tab(args.url)
         validate_url(page["url"])
+        page = prefer_markdown(page)
         captured = datetime.now().astimezone()
         if page.get("content_type") == "application/pdf":
             path = export_pdf(page, captured, args.notes_dir, topic=args.topic, tags=args.tags, source_url=args.url, queue_id=args.queue_id)

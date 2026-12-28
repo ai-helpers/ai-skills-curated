@@ -53,6 +53,15 @@ HTML capture uses the loaded, signed-in tab, filters hidden material, and
 preserves readable structure, links, tables, and available equations. Extraction
 is best effort: unloaded content and inaccessible frames or shadow roots may
 be missing. A missing or duplicate tab is an error, not permission to guess.
+Before HTML extraction, the exporter probes the page path with `.md` appended
+(before query parameters, without the fragment). If a Markdown document is
+available, it preserves that text instead of converting HTML and records
+`markdown_url` alongside the original page URL. Source YAML front matter is
+omitted in favor of the note's metadata. The probe does not use browser cookies,
+follow redirects, or change the tab; it has an eight-second timeout and 2 MiB
+limit. Non-Markdown, failed, or invalid responses produce a diagnostic and fall
+back to the captured page. This is a site-dependent feature, not a universal web
+convention. PDF and site-specific interactive captures skip the probe.
 For `wikidata.qlever.dev/wikidata` and its shared-query URLs, the exporter also
 captures the active QLever query name and full SPARQL from that backend's saved
 tab state, ahead of the loaded results. Result rows not loaded into the page

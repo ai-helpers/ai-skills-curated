@@ -27,6 +27,13 @@ uv run --script /path/to/chrome-tab-export/scripts/chrome_tab_export.py \
 The default output root is `memory/kb/notes/` under the current directory.
 `--topic` and `--tags` customize metadata. Existing files are preserved.
 PDF downloads do not reuse Chrome cookies and are limited to 50 MiB.
+For ordinary pages, the exporter first tries a public `.md` counterpart before
+HTML extraction. Valid Markdown is retained directly, with `markdown_url` in the
+note metadata; unsupported sites fall back to the captured HTML with a diagnostic.
+The probe uses no browser cookies or redirects and is limited to eight seconds
+and 2 MiB. Source YAML front matter is replaced by the note's metadata.
+Not every documentation site supports `.md`. PDF and interactive site-specific
+captures continue using their existing paths.
 For QLever Wikidata, including shared-query URLs, the active query's name and
 complete SPARQL are included from the site's saved tab state before the loaded
 result rows. Rows not yet loaded by infinite scrolling are not captured.
