@@ -58,6 +58,29 @@ class TabExportTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "QLever active query is unavailable"):
             export.make_note(page, self.captured)
 
+    def test_qlever_omits_rendered_editor_duplicate_but_preserves_query_spacing(self):
+        query = "SELECT ?name WHERE {\n\n  ?city rdfs:label ?name .\n}"
+        page = {
+            **self.page, "url": "https://wikidata.qlever.dev/wikidata",
+            "html": """<html><body><article>
+            <p>Query results explain the matching cities and their labels.</p>
+            <div class="monaco-editor vs"><div>SELECT&nbsp;?name</div>
+            <div>?city&nbsp;rdfs:label&nbsp;?name</div></div>
+            </article></body></html>""",
+            "site_data": {"type": "qlever-wikidata", "name": "Cities", "query": query},
+        }
+        note = export.make_note(page, self.captured)
+        self.assertIn("Query results explain", note)
+        self.assertEqual(note.count("SELECT"), 1)
+        self.assertIn(f"```sparql\n{query}\n```", note)
+
+    def test_other_sites_keep_monaco_editor_content(self):
+        page = {**self.page, "html": """<html><body><article>
+        <p>Editor contents form part of this article and should remain visible.</p>
+        <div class="monaco-editor">An unrelated example in the editor.</div>
+        </article></body></html>"""}
+        self.assertIn("An unrelated example", export.make_note(page, self.captured))
+
     @unittest.skipUnless(shutil.which("node"), "Node.js is needed to exercise browser JavaScript")
     def test_qlever_capture_selects_only_active_wikidata_tab(self):
         harness = r"""

@@ -30,7 +30,8 @@ PDF downloads do not reuse Chrome cookies and are limited to 50 MiB.
 For QLever Wikidata, the active query's name and complete SPARQL are included
 from the site's saved tab state. Finish editing before exporting; if the active
 query cannot be identified, the export fails instead of producing an incomplete
-note.
+note. The rendered editor duplicate is omitted; intentional blank lines in the
+query are preserved.
 
 For deferred saving or batch processing, install [notes-queue](../notes-queue).
 Its processor calls this exporter through `--open`, `--queue-id`, and `--json`;

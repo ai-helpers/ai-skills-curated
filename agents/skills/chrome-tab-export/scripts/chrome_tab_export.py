@@ -5,6 +5,7 @@
 #   "lxml>=6.2.1",
 #   "markdownify>=1.2.4",
 #   "trafilatura>=2.4.0",
+#   "urllib3[socks]>=2.8.0,<3",
 # ]
 # ///
 """Export an open Chrome tab to Markdown, preserving PDFs as attachments."""
@@ -345,9 +346,12 @@ def preserve_math(source):
     return html.tostring(tree, encoding="unicode")
 
 
-def extract_content(source, url, allow_empty=False):
+def extract_content(source, url, allow_empty=False, exclude_monaco=False):
     tree = html.fromstring(preserve_math(source))
     tree.make_links_absolute(url, resolve_base_href=True)
+    if exclude_monaco:
+        for editor in tree.xpath('//*[contains(concat(" ", normalize-space(@class), " "), " monaco-editor ")]'):
+            editor.drop_tree()
     for element in list(tree.iterdescendants()):
         style = element.get("style") or ""
         if (element.tag in {"script", "style", "noscript", "template"}
@@ -458,7 +462,7 @@ def make_note(page, captured, topic="", tags="", source_url="", queue_id=""):
         longest_fence = max((len(match) for match in re.findall(r"`+", query)), default=0)
         fence = "`" * max(3, longest_fence + 1)
         query_section = f"## {name}\n\n{fence}sparql\n{query.rstrip()}\n{fence}"
-        content = extract_content(page["html"], page["url"], allow_empty=True)
+        content = extract_content(page["html"], page["url"], allow_empty=True, exclude_monaco=True)
         content = "\n\n".join(part for part in (content, query_section) if part)
     else:
         content = extract_content(page["html"], page["url"])
