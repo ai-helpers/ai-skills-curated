@@ -17,6 +17,7 @@
         * [Spark Declarative Pipelines (`AUTO CDC`) & SCD2](#spark-declarative-pipelines-auto-cdc--scd2)
         * [Unity Catalog setup](#unity-catalog-setup)
         * [PostgreSQL Local Server & Database/User Provisioning](#postgresql-local-server--databaseuser-provisioning)
+        * [Chrome tab export & Notes queue](#chrome-tab-export--notes-queue)
     * [Data Engineering Helpers](#data-engineering-helpers)
   * [Getting started](#getting-started)
     * [List the skills already installed](#list-the-skills-already-installed)
@@ -98,6 +99,17 @@ these companies.
 
 * [`postgresql-local-server`](https://github.com/ai-helpers/ai-skills-curated/tree/main/agents/skills/postgresql-local-server) — install, configure, and run local PostgreSQL on macOS (Homebrew), Fedora/RHEL (`dnf` + `systemd` + SELinux), and Ubuntu/Debian (`apt` + `systemd`).
 * [`postgresql-db-user-setup`](https://github.com/ai-helpers/ai-skills-curated/tree/main/agents/skills/postgresql-db-user-setup) — provision PostgreSQL databases, roles, schemas, and privileges (including Unity Catalog `ucdb`/`ucdba`, Iceberg, SQLMesh, Airflow, OpenTREP, and UUID service principals).
+
+##### Chrome tab export & Notes queue
+
+* [`chrome-tab-export`](agents/skills/chrome-tab-export) - standalone Chrome tab
+  exporter for signed-in HTML pages and PDF attachments with Markdown metadata.
+* [`notes-queue`](agents/skills/notes-queue) - dependency-free URL saving and
+  retry-safe batch processing through the separately installed exporter.
+* Saving works on any host with Python. Browser processing runs on the user's
+  macOS laptop with Chrome and `uv`; neither skill performs Git operations.
+  Private notes remain in the user's chosen notes directory, never this public
+  skills repository by default.
 
 ### Data Engineering Helpers
 

@@ -1,0 +1,93 @@
+---
+name: chrome-tab-export
+description: Export an open Chrome tab into a dated Markdown note, or save a PDF with a linked metadata note. Use when the user asks to capture a browser tab, export its loaded article or conversation, or preserve a PDF. For deferred URL saving or batch processing, compose with notes-queue.
+license: MIT
+compatibility: Browser capture requires macOS, Google Chrome, Python 3.11+, uv, and user-approved Automation access. HTML uses the signed-in Chrome profile; PDF downloads do not reuse its cookies.
+metadata:
+  author: ai-helpers
+  version: "1.0.0"
+---
+
+# Chrome tab export
+
+Use the bundled [exporter](scripts/chrome_tab_export.py); no private repository
+or project-specific Makefile is required.
+
+## Boundaries and setup
+
+For **save this URL for later**, use `notes-queue` instead. Do not fetch or open
+a page merely to save its URL.
+
+For **export this open tab now**, confirm the destination working directory.
+The default is `memory/kb/notes/` beneath that directory; `--notes-dir` overrides
+it. Locate this installed skill's directory, rather than assuming a global or
+project-local installation. In the commands below, `CHROME_SKILL` denotes that
+resolved directory; do not execute unresolved placeholders.
+
+Capture requires the user's macOS laptop and configured Chrome. Ask the user to
+enable **View > Developer > Allow JavaScript from Apple Events** and approve
+macOS Automation when necessary. Use exactly one open tab with the requested
+HTTP(S) URL. Do not launch another browser profile, copy cookies, or bypass
+permissions or host restrictions. If the current host cannot capture Chrome,
+leave capture for the laptop; do not substitute an unauthenticated HTML fetch.
+
+Use the existing `uv` installation. Its script runner resolves the dependencies
+declared in the exporter without changing the destination project's manifest.
+Do not install dependencies globally.
+
+## Export
+
+Run from the confirmed destination working directory, passing the exact URL as
+a single quoted argument:
+
+```sh
+uv run --script "$CHROME_SKILL/scripts/chrome_tab_export.py" \
+  "https://example.com/article"
+```
+
+Optional flags are `--notes-dir "/path/to/notes"`, `--topic "Data engineering"`,
+and `--tags "quality,metrics"`. Reject URLs containing credentials, tokens, or
+other secrets before execution. Do not place sensitive URLs in Git.
+
+HTML capture uses the loaded, signed-in tab, filters hidden material, and
+preserves readable structure, links, tables, and available equations. Extraction
+is best effort: unloaded content and inaccessible frames or shadow roots may
+be missing. A missing or duplicate tab is an error, not permission to guess.
+
+PDF tabs, including arXiv `/pdf/` URLs, save the original `.pdf` beside a simple
+Markdown note. The note contains the source URL, timezone-qualified capture
+timestamp, topic, tags, and a relative PDF link. Downloads are limited to 50 MiB,
+checked for a PDF header, and do **not** reuse browser cookies. Authentication
+pages or download failures must remain errors. At extensionless URLs, native PDF
+detection depends on Chrome exposing the document or viewer to JavaScript.
+
+Existing notes and attachments are never overwritten. Report the actual output
+paths, including both files for a PDF; report incomplete or failed exports
+plainly. Do not claim publication merely because local export succeeded.
+
+## Composition with `notes-queue`
+
+The queue skill calls this script with:
+
+```sh
+uv run --script "$CHROME_SKILL/scripts/chrome_tab_export.py" \
+  "https://example.com/article" --open \
+  --notes-dir "/path/to/notes" --queue-id "0123456789abcdef0123456789abcdef" \
+  --json
+```
+
+`--open` deliberately opens a new tab in the front Chrome window and uses its
+signed-in profile. Use it only for requested queue processing or when the user
+explicitly wants a new tab opened. `--queue-id` records request identity in the
+note; `--json` emits exactly `{"note": "/absolute/path/to/note.md"}` on success.
+Errors go to stderr with a nonzero exit status. Do not archive queue entries
+yourself; the queue skill verifies this result and manages receipts.
+
+## Git publication
+
+The exporter never pulls, commits, or pushes. Honor the user's requested Git
+workflow separately. Inspect changes first and stage only this operation's
+outputs; for PDFs include the `.pdf` and its `.md`. Preserve unrelated work.
+Do not publish private notes to this public skills repository or any other
+public repository without explicit authorization. Claim that a change reached
+`main` only after a successful remote update.

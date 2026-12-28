@@ -1,0 +1,47 @@
+# `chrome-tab-export`
+
+Standalone public skill for exporting a signed-in Chrome tab to dated Markdown,
+or preserving a PDF with a linked metadata note. The Python tool is bundled;
+there is no dependency on a private notes repository.
+
+## Install
+
+```sh
+npx skills add ai-helpers/ai-skills-curated --skill chrome-tab-export --global
+```
+
+Requires macOS, Google Chrome, Python 3.11+, and `uv`. Chrome Automation and
+JavaScript from Apple Events must be enabled by the user.
+
+## Use
+
+Ask the agent: **"Export this open Chrome tab into my notes: URL."**
+The agent resolves the installed skill directory and runs the bundled script
+from your chosen notes working directory:
+
+```sh
+uv run --script /path/to/chrome-tab-export/scripts/chrome_tab_export.py \
+  "https://arxiv.org/pdf/2111.10692" --notes-dir "/path/to/my-notes"
+```
+
+The default output root is `memory/kb/notes/` under the current directory.
+`--topic` and `--tags` customize metadata. Existing files are preserved.
+PDF downloads do not reuse Chrome cookies and are limited to 50 MiB.
+
+For deferred saving or batch processing, install [notes-queue](../notes-queue).
+Its processor calls this exporter through `--open`, `--queue-id`, and `--json`;
+it does not duplicate the browser implementation.
+
+The commands do not perform Git operations. Commit both the Markdown and PDF
+when publishing a PDF export. Keep private notes out of public repositories.
+
+## Development
+
+Run from this skill's directory with the exporter's dependencies available:
+
+```sh
+PYTHONPATH=scripts python3 -m unittest discover -s tests
+```
+
+Browser calls are mocked in unit tests; native Chrome capture must be exercised
+on macOS.

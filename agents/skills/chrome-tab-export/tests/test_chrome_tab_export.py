@@ -1,0 +1,299 @@
+import json
+import contextlib
+import io
+import subprocess
+import tempfile
+import unittest
+from urllib.error import URLError
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest.mock import patch
+
+import chrome_tab_export as export
+
+
+HTML = """<!doctype html><html><head><title>Example</title>
+<meta name="keywords" content="queues, metrics">
+<meta property="article:section" content="Engineering"></head><body>
+<article><h1>Example</h1><p>A useful article with enough content to extract.
+It explains the topic in detail and includes <a href="/reference">a reference</a>
+for readers who want more information about the subject.</p></article></body></html>"""
+
+
+class TabExportTests(unittest.TestCase):
+    def setUp(self):
+        self.page = {"title": 'Example: "notes"', "url": "https://example.com/article", "html": HTML}
+        self.captured = datetime(2026, 12, 20, 12, 30, tzinfo=timezone.utc)
+
+    def test_extracts_content_and_metadata(self):
+        note = export.make_note(self.page, self.captured, "Queues", "one, two")
+        self.assertIn('title: "Example: \\"notes\\""', note)
+        self.assertIn('url: "https://example.com/article"', note)
+        self.assertIn('topic: "Queues"', note)
+        self.assertIn('tags: ["one", "two"]', note)
+        self.assertIn("useful article", note)
+        self.assertIn("https://example.com/reference", note)
+
+    def test_missing_metadata_uses_domain_and_empty_tags(self):
+        page = {**self.page, "html": "<html><body><article><p>A readable page with sufficient text to represent the content of this example article for extraction.</p></article></body></html>"}
+        note = export.make_note(page, self.captured)
+        self.assertIn('topic: "example.com"', note)
+        self.assertIn("tags: []", note)
+
+    def test_preserves_mathml_latex_and_surrounding_text(self):
+        page = {**self.page, "html": r'''<html><body><article><p>The core equation
+        <math alttext="L = \lambda W"><mi>L</mi></math> describes a system
+        with a queue. This sentence provides enough surrounding text to extract.</p>
+        </article></body></html>'''}
+        note = export.make_note(page, self.captured)
+        self.assertIn(r"$L = \lambda W$", note)
+        self.assertIn("describes a system", note)
+
+    def test_preserves_hidden_mathml_from_live_wikipedia_dom(self):
+        page = {**self.page, "html": r'''<html><body><article><p>The core equation is:</p>
+        <dl><dd><span class="mwe-math-mathml-a11y" style="display: none">
+        <math data-mw='{"body":{"extsrc":"L = \\lambda W"}}'><mi>L</mi></math>
+        </span><mjx-container><svg></svg></mjx-container></dd></dl>
+        <p>This equation describes a queueing system and is an important result.</p>
+        </article></body></html>'''}
+        self.assertIn(r"$L = \lambda W$", export.make_note(page, self.captured))
+
+    def test_empty_extraction_never_writes(self):
+        with patch.object(export.trafilatura, "extract", return_value=None):
+            with self.assertRaisesRegex(RuntimeError, "No readable page content"):
+                export.make_note(self.page, self.captured)
+
+    def test_hidden_payloads_do_not_replace_visible_article(self):
+        page = {**self.page, "html": HTML.replace(
+            "<article>",
+            '<code style="DISPLAY: none !important">'
+            + 'LinkedIn advertisement payload. ' * 100 + '</code>'
+            + '<div hidden>Hidden advertisement</div><article>',
+        )}
+        note = export.make_note(page, self.captured)
+        self.assertIn("useful article", note)
+        self.assertNotIn("advertisement", note)
+
+    def test_reader_body_preserves_structure_without_page_boilerplate(self):
+        page = {**self.page, "url": "https://www.linkedin.com/pulse/example/", "html": """
+        <html><body><!-- Live Chrome DOM comment -->
+        <code style="display:none">Hidden LinkedIn ad configuration</code>
+        <article><h1>Example</h1><p>Newsletter navigation and subscriber controls</p>
+        <div data-scaffold-immersive-reader-content><div>
+        <div class="reader-article-content reader-article-content--content-blocks">
+        <h3>1. A quality rule</h3><p>Each order ID must be unique.</p>
+        <ul><li>Test the rule automatically.</li></ul>
+        <p><a href="/reference">Reference</a><img src="/slide.png" alt="Slide"></p>
+        <pre><code>select count(*) from orders;</code></pre>
+        <table><tr><th>Rule</th><th>Score</th></tr><tr><td>Unique</td><td>100</td></tr></table>
+        <button>Share this article</button>
+        </div></div></div></article><aside>Try Premium advertisement</aside>
+        </body></html>"""}
+        note = export.make_note(page, self.captured)
+        self.assertIn("### 1. A quality rule", note)
+        self.assertIn("Each order ID must be unique.", note)
+        self.assertIn("* Test the rule automatically.", note)
+        self.assertIn("[Reference](https://www.linkedin.com/reference)", note)
+        self.assertIn("![Slide](https://www.linkedin.com/slide.png)", note)
+        self.assertIn("select count(*) from orders;", note)
+        self.assertIn("| Unique | 100 |", note)
+        for noise in ("Hidden LinkedIn", "subscriber controls", "Try Premium", "Share this article"):
+            self.assertNotIn(noise, note)
+
+    def test_semantic_article_body_is_preserved(self):
+        page = {**self.page, "html": """
+        <html><body><div itemprop="articleBody"><h2>Short but meaningful</h2>
+        <p>Keep this paragraph even on a noisy page.</p></div>
+        <aside>Unrelated sidebar</aside></body></html>"""}
+        note = export.make_note(page, self.captured)
+        self.assertIn("## Short but meaningful", note)
+        self.assertNotIn("Unrelated sidebar", note)
+
+    def test_linkedin_messaging_thread_extracts_messages(self):
+        page = {
+            **self.page,
+            "url": "https://www.linkedin.com/messaging/thread/2-example/",
+            "html": """<html><body><div data-embedded-iframe="true"><main>
+            <ul class="msg-s-message-list-content">
+              <li class="msg-s-message-list__event">
+                <time class="msg-s-message-list__time-heading">Dec 18</time>
+                <span class="msg-s-message-group__name">Example Sender</span>
+                <time class="msg-s-message-group__timestamp">11:22 PM</time>
+                <p class="msg-s-event-listitem__body">Please read the <a href="https://example.com/docs">documentation</a>.</p>
+              </li>
+            </ul></main></div></body></html>""",
+        }
+        note = export.make_note(page, self.captured)
+        self.assertIn("## Dec 18", note)
+        self.assertIn("### **Example Sender** (11:22 PM)", note)
+        self.assertIn("[documentation](https://example.com/docs)", note)
+
+    def test_linkedin_missing_or_hidden_article_fails_instead_of_exporting_ads(self):
+        for body in ("", '<div class="reader-article-content" hidden>Not loaded</div>'):
+            with self.subTest(body=body):
+                page = {**self.page, "url": "https://www.linkedin.com/pulse/example/",
+                        "html": f"<html><body>{body}<p>Try Premium today.</p></body></html>"}
+                with self.assertRaisesRegex(RuntimeError, "article body is missing"):
+                    export.make_note(page, self.captured)
+
+    def test_preserves_existing_export(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            first = export.write_note("first\n", self.page["title"], self.captured, root)
+            second = export.write_note("second\n", self.page["title"], self.captured, root)
+            self.assertEqual(first.relative_to(root).parts[:3], ("2026", "2026-12", "2026-12-20"))
+            self.assertNotEqual(first, second)
+            self.assertEqual(first.read_text(), "first\n")
+            self.assertEqual(second.read_text(), "second\n")
+
+    @patch.object(export.subprocess, "run")
+    def test_capture_passes_exact_url_as_argument(self, run):
+        run.return_value.stdout = json.dumps(self.page)
+        self.assertEqual(export.fetch_tab(self.page["url"]), self.page)
+        self.assertEqual(run.call_args.args[0][-4:], ["--", self.page["url"], export.CAPTURE_JS, ""])
+
+    @patch.object(export.subprocess, "run")
+    def test_queued_capture_uses_same_rendered_snapshot(self, run):
+        run.return_value.stdout = json.dumps(self.page)
+        self.assertEqual(export.open_and_fetch_tab(self.page["url"]), self.page)
+        self.assertEqual(run.call_args.args[0][-5:], ["--", self.page["url"], "60", export.CAPTURE_JS, ""])
+
+    @patch.object(export.subprocess, "run")
+    def test_capture_fails_explicitly_for_missing_tab(self, run):
+        run.side_effect = subprocess.CalledProcessError(1, "osascript", stderr="No open Chrome tab matches the exact URL.")
+        with self.assertRaisesRegex(RuntimeError, "No open Chrome tab"):
+            export.fetch_tab(self.page["url"])
+
+    @patch.object(export.subprocess, "run")
+    def test_capture_rejects_changed_url(self, run):
+        run.return_value.stdout = json.dumps({**self.page, "url": "https://example.com/other"})
+        with self.assertRaisesRegex(RuntimeError, "URL changed"):
+            export.fetch_tab(self.page["url"])
+
+    @patch.object(export.subprocess, "run")
+    def test_native_pdf_capture_does_not_require_title_or_html(self, run):
+        for url in ("https://arxiv.org/pdf/2111.10692", "https://example.com/paper.PDF?download=1"):
+            with self.subTest(url=url):
+                page = {"content_type": "application/pdf", "url": url, "title": ""}
+                run.return_value.stdout = json.dumps(page)
+                self.assertEqual(export.fetch_tab(url), page)
+                self.assertEqual(json.loads(run.call_args.args[0][-1]), page)
+                self.assertEqual(export.open_and_fetch_tab(url), page)
+
+    @patch.object(export.subprocess, "run")
+    def test_unloaded_html_still_fails(self, run):
+        run.return_value.stdout = json.dumps({"title": "", "url": self.page["url"], "html": ""})
+        with self.assertRaisesRegex(RuntimeError, "incomplete page data"):
+            export.fetch_tab(self.page["url"])
+
+    @patch.object(export.subprocess, "run")
+    def test_pdf_detected_by_chrome_at_extensionless_url(self, run):
+        page = {"content_type": "application/pdf", "url": "https://example.com/download?id=12", "title": ""}
+        run.return_value.stdout = json.dumps(page)
+        self.assertEqual(export.fetch_tab(page["url"]), page)
+        self.assertEqual(run.call_args.args[0][-2:], [export.CAPTURE_JS, ""])
+
+    @patch.object(export, "urlopen")
+    def test_pdf_download_creates_linked_pair_with_metadata_and_preserves_exports(self, open_url):
+        page = {"content_type": "application/pdf", "url": "https://arxiv.org/pdf/2111.10692", "title": ""}
+        pdf = b"%PDF-1.7\nPDF contents\n%%EOF\n"
+        response = open_url.return_value.__enter__.return_value
+        response.geturl.return_value = "https://arxiv.org/pdf/2111.10692v2"
+        response.read.return_value = pdf
+        with tempfile.TemporaryDirectory() as temp:
+            first = export.export_pdf(page, self.captured, Path(temp), "Papers", "graphs", queue_id="request")
+            second = export.export_pdf(page, self.captured, Path(temp))
+            self.assertNotEqual(first, second)
+            for note in (first, second):
+                self.assertEqual(note.with_suffix(".pdf").read_bytes(), pdf)
+                self.assertIn(f"[Saved PDF]({note.with_suffix('.pdf').name})", note.read_text())
+                self.assertIn('url: "https://arxiv.org/pdf/2111.10692v2"', note.read_text())
+                self.assertIn('requested_url: "https://arxiv.org/pdf/2111.10692"', note.read_text())
+                self.assertIn('captured: "2026-12-20T12:30:00+00:00"', note.read_text())
+                self.assertIn('content_type: "application/pdf"', note.read_text())
+            self.assertIn('topic: "Papers"', first.read_text())
+            self.assertIn('tags: ["graphs"]', first.read_text())
+            self.assertIn('queue_id: "request"', first.read_text())
+
+    @patch.object(export, "urlopen")
+    def test_invalid_and_failed_pdf_downloads_write_nothing(self, open_url):
+        page = {"content_type": "application/pdf", "url": "https://example.com/paper.pdf", "title": ""}
+        response = open_url.return_value.__enter__.return_value
+        response.geturl.return_value = page["url"]
+        for body, message in ((b"<html>Login</html>", "did not return a PDF"),
+                              (b"%PDF-" + b"x" * (50 * 1024 * 1024), "50 MiB")):
+            with self.subTest(message=message), tempfile.TemporaryDirectory() as temp:
+                response.read.return_value = body
+                with self.assertRaisesRegex(RuntimeError, message):
+                    export.export_pdf(page, self.captured, Path(temp))
+                self.assertEqual(list(Path(temp).iterdir()), [])
+        with tempfile.TemporaryDirectory() as temp:
+            open_url.side_effect = URLError("unavailable")
+            with self.assertRaisesRegex(RuntimeError, "PDF download failed"):
+                export.export_pdf(page, self.captured, Path(temp))
+            self.assertEqual(list(Path(temp).iterdir()), [])
+
+    def test_pdf_write_failure_does_not_leave_attachment(self):
+        with tempfile.TemporaryDirectory() as temp:
+            real_link = export.os.link
+
+            def fail_note(source, destination):
+                if Path(destination).suffix == ".md":
+                    raise OSError("disk full")
+                return real_link(source, destination)
+
+            with patch.object(export.os, "link", side_effect=fail_note):
+                with self.assertRaisesRegex(OSError, "disk full"):
+                    export.write_note("Metadata", "Paper", self.captured, Path(temp), pdf=b"%PDF-")
+            self.assertEqual(list(Path(temp).rglob("*.pdf")), [])
+            self.assertEqual(list(Path(temp).rglob("*.md")), [])
+
+    def test_existing_pdf_without_note_is_not_overwritten(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            directory = root / "2026" / "2026-12" / "2026-12-20"
+            directory.mkdir(parents=True)
+            existing = directory / "12-30-00-paper.pdf"
+            existing.write_bytes(b"existing export")
+            note = export.write_note("Metadata", "Paper", self.captured, root, pdf=b"%PDF-new")
+            self.assertEqual(note.name, "12-30-00-paper-2.md")
+            self.assertEqual(existing.read_bytes(), b"existing export")
+            self.assertEqual(note.with_suffix(".pdf").read_bytes(), b"%PDF-new")
+
+    @patch.object(export, "fetch_tab")
+    @patch.object(export, "export_pdf")
+    def test_command_dispatches_pdf_without_html_extraction(self, save_pdf, fetch):
+        page = {"content_type": "application/pdf", "url": "https://arxiv.org/pdf/2111.10692", "title": ""}
+        fetch.return_value = page
+        with patch.object(export, "make_note", side_effect=AssertionError("must not extract HTML")):
+            self.assertEqual(export.main([page["url"], "--topic", "Papers"]), 0)
+        self.assertEqual(save_pdf.call_args.args[0], page)
+        self.assertEqual(save_pdf.call_args.kwargs["topic"], "Papers")
+
+    @patch.object(export, "open_and_fetch_tab")
+    def test_json_cli_contract_records_queue_and_redirect(self, fetch):
+        fetch.return_value = self.page
+        entry_id = "0123456789abcdef0123456789abcdef"
+        with tempfile.TemporaryDirectory() as temp, contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(export.main([
+                "https://example.com/original", "--open", "--notes-dir", temp,
+                "--queue-id", entry_id, "--json",
+            ]), 0)
+            result = json.loads(output.getvalue())
+            self.assertEqual(set(result), {"note"})
+            note = Path(result["note"])
+            self.assertTrue(note.is_absolute())
+            self.assertTrue(note.is_relative_to(Path(temp)))
+            self.assertIn(f'queue_id: "{entry_id}"', note.read_text())
+            self.assertIn('requested_url: "https://example.com/original"', note.read_text())
+        fetch.assert_called_once_with("https://example.com/original")
+
+    @patch.object(export, "fetch_tab")
+    def test_secret_urls_are_rejected_before_capture(self, fetch):
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(export.main(["https://example.com/?access_token=example"]), 1)
+        fetch.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
