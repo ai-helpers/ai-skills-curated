@@ -27,8 +27,10 @@ uv run --script /path/to/chrome-tab-export/scripts/chrome_tab_export.py \
 The default output root is `memory/kb/notes/` under the current directory.
 `--topic` and `--tags` customize metadata. Existing files are preserved.
 PDF downloads do not reuse Chrome cookies and are limited to 50 MiB.
-For QLever Wikidata, the active query's name and complete SPARQL are included
-from the site's saved tab state. Finish editing before exporting; if the active
+For QLever Wikidata, including shared-query URLs, the active query's name and
+complete SPARQL are included from the site's saved tab state before the loaded
+result rows. Rows not yet loaded by infinite scrolling are not captured.
+Finish editing before exporting; if the active
 query cannot be identified, the export fails instead of producing an incomplete
 note. The rendered editor duplicate is omitted; intentional blank lines in the
 query are preserved.

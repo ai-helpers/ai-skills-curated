@@ -53,8 +53,10 @@ HTML capture uses the loaded, signed-in tab, filters hidden material, and
 preserves readable structure, links, tables, and available equations. Extraction
 is best effort: unloaded content and inaccessible frames or shadow roots may
 be missing. A missing or duplicate tab is an error, not permission to guess.
-For `wikidata.qlever.dev/wikidata`, the exporter also captures the active QLever
-query name and full SPARQL from that backend's saved tab state. Wait for editing
+For `wikidata.qlever.dev/wikidata` and its shared-query URLs, the exporter also
+captures the active QLever query name and full SPARQL from that backend's saved
+tab state, ahead of the loaded results. Result rows not loaded into the page
+(for example, beyond an infinite-scroll batch) are not captured. Wait for editing
 to finish before capture: QLever saves changes after a short debounce. If the
 active query cannot be identified, export fails rather than omitting it.
 

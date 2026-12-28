@@ -124,7 +124,7 @@ CAPTURE_JS = r'''(() => {
     const bodyHTML = document.body ? serializeNode(document.body) : "<body></body>";
     let siteData = null;
     if (location.hostname === "wikidata.qlever.dev" &&
-        location.pathname.replace(/\/+$/, "") === "/wikidata") {
+        (location.pathname === "/wikidata" || location.pathname.startsWith("/wikidata/"))) {
         let state;
         try {
             state = JSON.parse(localStorage.getItem("QLeverUI tabs"));
@@ -452,7 +452,9 @@ def make_note(page, captured, topic="", tags="", source_url="", queue_id=""):
     site_data = page.get("site_data")
     if pdf:
         content = "Original PDF saved alongside this note; no text extraction was performed."
-    elif urlparse(page["url"]).hostname == "wikidata.qlever.dev" and urlparse(page["url"]).path.rstrip("/") == "/wikidata":
+    elif (urlparse(page["url"]).hostname == "wikidata.qlever.dev"
+          and (urlparse(page["url"]).path == "/wikidata"
+               or urlparse(page["url"]).path.startswith("/wikidata/"))):
         if (not isinstance(site_data, dict) or site_data.get("type") != "qlever-wikidata"
                 or not isinstance(site_data.get("name"), str) or not site_data["name"].strip()
                 or not isinstance(site_data.get("query"), str) or not site_data["query"].strip()):
@@ -463,7 +465,7 @@ def make_note(page, captured, topic="", tags="", source_url="", queue_id=""):
         fence = "`" * max(3, longest_fence + 1)
         query_section = f"## {name}\n\n{fence}sparql\n{query.rstrip()}\n{fence}"
         content = extract_content(page["html"], page["url"], allow_empty=True, exclude_monaco=True)
-        content = "\n\n".join(part for part in (content, query_section) if part)
+        content = "\n\n".join(part for part in (query_section, content) if part)
     else:
         content = extract_content(page["html"], page["url"])
     categories = (metadata.categories or []) if metadata else []

@@ -54,9 +54,33 @@ class TabExportTests(unittest.TestCase):
         self.assertIn("# ```\n````", note)
 
     def test_qlever_missing_query_fails_without_writing_an_incomplete_note(self):
-        page = {**self.page, "url": "https://wikidata.qlever.dev/wikidata"}
-        with self.assertRaisesRegex(RuntimeError, "QLever active query is unavailable"):
-            export.make_note(page, self.captured)
+        for path in ("/wikidata", "/wikidata/", "/wikidata/zec2gF"):
+            with self.subTest(path=path):
+                page = {**self.page, "url": "https://wikidata.qlever.dev" + path}
+                with self.assertRaisesRegex(RuntimeError, "QLever active query is unavailable"):
+                    export.make_note(page, self.captured)
+
+    def test_qlever_shared_url_exports_query_and_result_table(self):
+        page = {
+            **self.page, "url": "https://wikidata.qlever.dev/wikidata/zec2gF",
+            "html": """<html><body><article>
+            <div class="monaco-editor"><div>SELECT&nbsp;?name</div></div>
+            <p>2,173 results</p><table>
+            <tr><th>name</th><th>population</th></tr>
+            <tr><td>Berlin</td><td>3700577</td></tr>
+            </table></article></body></html>""",
+            "site_data": {"type": "qlever-wikidata", "name": "German cities",
+                          "query": "SELECT ?name WHERE {\n  ?city rdfs:label ?name .\n}"},
+        }
+        note = export.make_note(page, self.captured)
+        self.assertIn("## German cities\n\n```sparql\nSELECT ?name WHERE {", note)
+        self.assertIn("| Berlin | 3700577 |", note)
+        self.assertLess(note.index("```sparql"), note.index("| Berlin"))
+        self.assertEqual(note.count("SELECT"), 1)
+
+    def test_qlever_similarly_named_path_is_not_special_cased(self):
+        page = {**self.page, "url": "https://wikidata.qlever.dev/wikidatabase"}
+        self.assertIn("useful article", export.make_note(page, self.captured))
 
     def test_qlever_omits_rendered_editor_duplicate_but_preserves_query_spacing(self):
         query = "SELECT ?name WHERE {\n\n  ?city rdfs:label ?name .\n}"
@@ -97,9 +121,12 @@ global.Node = {ELEMENT_NODE: 1, TEXT_NODE: 3};
 global.CSS = {escape: value => value};
 global.location = scenario === "other"
   ? {hostname: "example.com", pathname: "/wikidata", href: "https://example.com/wikidata"}
-  : {hostname: "wikidata.qlever.dev", pathname: "/wikidata", href: "https://wikidata.qlever.dev/wikidata"};
+  : {hostname: "wikidata.qlever.dev",
+     pathname: scenario === "shared" ? "/wikidata/zec2gF" :
+       scenario === "other_path" ? "/wikidatabase" : "/wikidata",
+     href: "https://wikidata.qlever.dev/wikidata"};
 global.localStorage = {getItem: key => {
-  if (scenario === "other") throw Error("Must not read storage on another site");
+  if (scenario === "other" || scenario === "other_path") throw Error("Must not read storage on unrelated pages");
   return scenario === "missing" ? null : JSON.stringify(state);
 }};
 global.document = {contentType: "text/html", title: "Qlue-UI", head: null, body: null,
@@ -113,9 +140,13 @@ console.log(eval(capture));
         self.assertEqual(data["site_data"], {"type": "qlever-wikidata", "name": "German cities",
                                              "query": "SELECT ?city\nWHERE {}"})
         self.assertNotIn("secret", result.stdout)
-        other = subprocess.run(["node", "-e", harness, export.CAPTURE_JS, "other"],
-                               text=True, capture_output=True, check=True)
-        self.assertIsNone(json.loads(other.stdout)["site_data"])
+        shared = subprocess.run(["node", "-e", harness, export.CAPTURE_JS, "shared"],
+                                text=True, capture_output=True, check=True)
+        self.assertEqual(json.loads(shared.stdout)["site_data"], data["site_data"])
+        for scenario in ("other", "other_path"):
+            other = subprocess.run(["node", "-e", harness, export.CAPTURE_JS, scenario],
+                                   text=True, capture_output=True, check=True)
+            self.assertIsNone(json.loads(other.stdout)["site_data"])
         missing = subprocess.run(["node", "-e", harness, export.CAPTURE_JS, "missing"],
                                  text=True, capture_output=True)
         self.assertNotEqual(missing.returncode, 0)
