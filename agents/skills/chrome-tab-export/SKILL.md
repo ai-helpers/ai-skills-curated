@@ -2,7 +2,7 @@
 name: chrome-tab-export
 description: Export an open Chrome tab into a dated Markdown note, or save a PDF with a linked metadata note. Use when the user asks to capture a browser tab, export its loaded article or conversation, or preserve a PDF. For deferred URL saving or batch processing, compose with notes-queue.
 license: MIT
-compatibility: Browser capture requires macOS, Google Chrome, Python 3.11+, uv, and user-approved Automation access. HTML uses the signed-in Chrome profile; PDF downloads do not reuse its cookies.
+compatibility: Browser capture requires macOS, Google Chrome, Python 3.11+, uv, and user-approved Automation access. Google Drive exports require the authenticated Google Workspace CLI (gws).
 metadata:
   author: ai-helpers
   version: "1.0.0"
@@ -30,6 +30,10 @@ macOS Automation when necessary. Use exactly one open tab with the requested
 HTTP(S) URL. Do not launch another browser profile, copy cookies, or bypass
 permissions or host restrictions. If the current host cannot capture Chrome,
 leave capture for the laptop; do not substitute an unauthenticated HTML fetch.
+Google Drive file and Docs/Sheets/Slides URLs are a separate exception: they
+use the authenticated `gws` account directly and do not require a matching
+Chrome tab. Confirm the authenticated account is appropriate for the file.
+Do not assume it is the same account as the browser.
 
 Use the existing `uv` installation. Its script runner resolves the dependencies
 declared in the exporter without changing the destination project's manifest.
@@ -75,6 +79,16 @@ timestamp, topic, tags, and a relative PDF link. Downloads are limited to 50 MiB
 checked for a PDF header, and do **not** reuse browser cookies. Authentication
 pages or download failures must remain errors. At extensionless URLs, native PDF
 detection depends on Chrome exposing the document or viewer to JavaScript.
+
+Google Drive PDFs are downloaded through `gws`; Google Docs, Sheets, and Slides
+are exported respectively as `.odt`, `.ods`, and `.odp`. Each is stored next
+to a Markdown note linking the attachment and recording the supplied source URL.
+`?usp=sharing` is accepted without requiring an exact Chrome tab URL. Drive
+must report `canDownload`; denied or unsupported exports fail without writing a
+note. Resource-key links are not supported. Never bypass Drive restrictions.
+Drive API exports of Google Workspace formats are limited to 10 MB; PDF downloads
+are limited to 50 MiB. A downloadable file is not necessarily suitable for
+storage in a given repository: follow the user's confidentiality requirements.
 
 Existing notes and attachments are never overwritten. Report the actual output
 paths, including both files for a PDF; report incomplete or failed exports

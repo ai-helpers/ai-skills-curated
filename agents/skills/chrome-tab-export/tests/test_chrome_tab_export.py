@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import zipfile
 from urllib.error import URLError
 from datetime import datetime, timezone
 from email.message import Message
@@ -41,6 +42,92 @@ class TabExportTests(unittest.TestCase):
         note = export.make_note(page, self.captured)
         self.assertIn('topic: "example.com"', note)
         self.assertIn("tags: []", note)
+
+    def test_drive_url_identity_ignores_tracking_without_matching_other_files(self):
+        for url in ("https://drive.google.com/file/d/abc_123/view?usp=sharing",
+                    "https://drive.google.com/file/d/abc_123/view",
+                    "https://docs.google.com/document/d/abc_123/edit"):
+            self.assertEqual(export.drive_file_id(url), "abc_123")
+        for url in ("https://drive.google.com.evil.example/file/d/abc/view",
+                    "https://drive.google.com/drive/folders/abc",
+                    "http://drive.google.com/file/d/abc/view"):
+            self.assertIsNone(export.drive_file_id(url))
+
+    @patch.object(export, "gws_drive")
+    def test_drive_pdf_and_opendocument_exports(self, gws):
+        url = "https://drive.google.com/file/d/abc_123/view?usp=sharing"
+        for source, (output, ext) in export.DRIVE_FORMATS.items():
+            with self.subTest(source=source), tempfile.TemporaryDirectory() as temp:
+                metadata = {"id": "abc_123", "name": "Example", "mimeType": source,
+                            "size": "12", "capabilities": {"canDownload": True}}
+                if ext == ".pdf":
+                    data = b"%PDF-1.7\n%%EOF"
+                else:
+                    buffer = io.BytesIO()
+                    with zipfile.ZipFile(buffer, "w") as archive:
+                        archive.writestr("mimetype", output)
+                    data = buffer.getvalue()
+                def run(args, cwd=None):
+                    if cwd is None:
+                        return json.dumps(metadata)
+                    self.assertEqual(args[0], "get" if ext == ".pdf" else "export")
+                    (Path(cwd) / "download").write_bytes(data)
+                    return ""
+                gws.side_effect = run
+                note = export.export_drive(url, self.captured, Path(temp), queue_id="test")
+                self.assertEqual(note.with_suffix(ext).read_bytes(), data)
+                self.assertIn(f'url: "{url}"', note.read_text())
+                self.assertIn(f'content_type: "{output}"', note.read_text())
+                self.assertIn(f"]({note.with_suffix(ext).name})", note.read_text())
+                self.assertIn('queue_id: "test"', note.read_text())
+
+    @patch.object(export, "gws_drive")
+    def test_drive_restrictions_and_invalid_content_never_write_note(self, gws):
+        url = "https://drive.google.com/file/d/abc/view"
+        metadata = {"id": "abc", "name": "Example", "mimeType": "application/pdf",
+                    "size": "100", "capabilities": {"canDownload": False}}
+        with tempfile.TemporaryDirectory() as temp:
+            gws.return_value = json.dumps(metadata)
+            with self.assertRaisesRegex(RuntimeError, "does not permit"):
+                export.export_drive(url, self.captured, Path(temp))
+            self.assertEqual(gws.call_count, 1)
+            metadata["capabilities"]["canDownload"] = True
+            def invalid(args, cwd=None):
+                if cwd is None:
+                    return json.dumps(metadata)
+                (Path(cwd) / "download").write_text("<html>login</html>")
+                return ""
+            gws.side_effect = invalid
+            with self.assertRaisesRegex(RuntimeError, "valid PDF"):
+                export.export_drive(url, self.captured, Path(temp))
+            self.assertEqual(list(Path(temp).rglob("*.md")), [])
+
+    @patch.object(export, "gws_drive")
+    def test_drive_rejects_resource_keys_and_invalid_odf(self, gws):
+        url = "https://docs.google.com/document/d/abc/edit"
+        with self.assertRaisesRegex(RuntimeError, "resource key"):
+            export.export_drive(url + "?resourcekey=secret", self.captured)
+        gws.assert_not_called()
+        metadata = {"id": "abc", "name": "Example",
+                    "mimeType": "application/vnd.google-apps.document",
+                    "capabilities": {"canDownload": True}}
+        def wrong_format(args, cwd=None):
+            if cwd is None:
+                return json.dumps(metadata)
+            with zipfile.ZipFile(Path(cwd) / "download", "w") as archive:
+                archive.writestr("mimetype", "application/vnd.oasis.opendocument.spreadsheet")
+            return ""
+        gws.side_effect = wrong_format
+        with tempfile.TemporaryDirectory() as temp:
+            with self.assertRaisesRegex(RuntimeError, "incorrect OpenDocument type"):
+                export.export_drive(url, self.captured, Path(temp))
+            self.assertEqual(list(Path(temp).rglob("*.md")), [])
+
+    @patch.object(export, "fetch_tab")
+    def test_unsupported_drive_url_never_falls_back_to_page_capture(self, fetch):
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(export.main(["https://drive.google.com/drive/folders/abc"]), 1)
+        fetch.assert_not_called()
 
     @patch.object(export, "build_opener")
     def test_prefers_native_markdown_without_html_conversion(self, opener):

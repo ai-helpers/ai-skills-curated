@@ -67,12 +67,14 @@ Use `--notes-dir` when the queue has a nondefault root. The processor invokes th
 exporter with `uv run --script`, opens URLs in new tabs in the front Chrome
 window, and processes older requests first. Do not close user tabs automatically.
 
-Success writes a dated Markdown note, and a linked `.pdf` when appropriate.
+Success writes a dated Markdown note, and a linked `.pdf`, `.odt`, `.ods`, or
+`.odp` when appropriate. Google Drive exports use the authenticated `gws`
+account and do not open a Chrome tab; that account may differ from Chrome's.
 The processor verifies the note's request identity, writes a receipt to
 `processed/<id>.json`, then removes only the corresponding incoming entry.
 Failures remain pending; one failure does not prevent other valid entries from
 being attempted. Retries recover already-written notes instead of duplicating
-them. A missing PDF attachment or conflicting receipt is an error, not success.
+them. A missing attachment or conflicting receipt is an error, not success.
 
 Report exported notes and failures from actual command output. A nonzero exit
 status means at least one request failed. Never delete failed entries, fabricate

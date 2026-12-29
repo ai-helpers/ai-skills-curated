@@ -104,8 +104,16 @@ def existing_note(notes, entry):
         source = fields.get("requested_url", fields.get("url", "null"))
         if json.loads(source) != entry["url"]:
             raise RuntimeError(f"Previously exported note does not match the queue entry: {path}")
-        if fields.get("content_type") == json.dumps("application/pdf") and not path.with_suffix(".pdf").is_file():
-            raise RuntimeError(f"Previously exported PDF attachment is missing: {path}")
+        extensions = {
+            "application/pdf": ".pdf",
+            "application/vnd.oasis.opendocument.text": ".odt",
+            "application/vnd.oasis.opendocument.spreadsheet": ".ods",
+            "application/vnd.oasis.opendocument.presentation": ".odp",
+        }
+        content_type = json.loads(fields.get("content_type", "null"))
+        extension = extensions.get(content_type)
+        if extension and not path.with_suffix(extension).is_file():
+            raise RuntimeError(f"Previously exported attachment is missing: {path}")
         return path
     return None
 

@@ -27,6 +27,13 @@ uv run --script /path/to/chrome-tab-export/scripts/chrome_tab_export.py \
 The default output root is `memory/kb/notes/` under the current directory.
 `--topic` and `--tags` customize metadata. Existing files are preserved.
 PDF downloads do not reuse Chrome cookies and are limited to 50 MiB.
+Google Drive files use the authenticated `gws` CLI account, which may differ
+from the Chrome account. Shareable and canonical Drive URLs are accepted without
+requiring an open tab. Downloadable PDFs are saved as `.pdf`, and Google Docs,
+Sheets, and Slides as `.odt`, `.ods`, and `.odp`; each has a linked metadata
+note. Drive's `canDownload` permission is required and resource-key links are
+not supported. Google Workspace exports have the Drive API's 10 MB limit.
+Keep confidential files out of unsuitable repositories even when downloadable.
 For ordinary pages, the exporter first tries a public `.md` counterpart before
 HTML extraction. Valid Markdown is retained directly, with `markdown_url` in the
 note metadata; unsupported sites fall back to the captured HTML with a diagnostic.

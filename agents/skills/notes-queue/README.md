@@ -38,7 +38,7 @@ python3 /path/to/notes-queue/scripts/notes_queue.py process \
 
 The default notes root is `memory/kb/notes/` under the current directory, not the
 skill installation directory. Processing opens new Chrome tabs. Success writes
-dated notes and any PDF attachments, records a `processed/` receipt, and removes
+dated notes and any PDF or OpenDocument attachments, records a `processed/` receipt, and removes
 only the matching incoming request. Failed requests remain in `incoming/`.
 PDFs requiring browser cookies may fail because downloads do not reuse them.
 

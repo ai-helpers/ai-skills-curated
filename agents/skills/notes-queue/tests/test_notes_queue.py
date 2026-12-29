@@ -112,6 +112,23 @@ class QueueTests(unittest.TestCase):
         note.with_suffix(".pdf").write_bytes(b"%PDF-1.7\n%%EOF\n")
         self.assertEqual(queue.process(self.notes, self.exporter), 0)
 
+    def test_existing_opendocument_requires_attachment_before_archiving(self):
+        for mime, extension in (
+            ("application/vnd.oasis.opendocument.text", ".odt"),
+            ("application/vnd.oasis.opendocument.spreadsheet", ".ods"),
+            ("application/vnd.oasis.opendocument.presentation", ".odp"),
+        ):
+            with self.subTest(extension=extension):
+                pending = queue.save(self.url, self.notes)
+                note = self.exported_note(queue.read_entry(pending))
+                note.write_text(note.read_text().replace('---\n\nArticle.',
+                    f'content_type: "{mime}"\n---\n\nArticle.'))
+                with contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(queue.process(self.notes, self.exporter), 1)
+                self.assertTrue(pending.exists())
+                note.with_suffix(extension).write_bytes(b"attachment")
+                self.assertEqual(queue.process(self.notes, self.exporter), 0)
+
     def test_invalid_or_outside_exporter_output_does_not_archive(self):
         pending = queue.save(self.url, self.notes)
         for output in ("not JSON", '{"note": 12}', json.dumps({"note": str(self.exporter)})):

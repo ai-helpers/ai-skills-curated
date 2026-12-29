@@ -11,6 +11,7 @@
 """Export an open Chrome tab to Markdown, preserving PDFs as attachments."""
 
 import argparse
+import io
 import json
 import os
 import re
@@ -18,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import unicodedata
+import zipfile
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import parse_qsl, unquote, urlparse, urlsplit, urlunsplit
@@ -489,10 +491,13 @@ def extract_linkedin_messaging(tree):
 
 def make_note(page, captured, topic="", tags="", source_url="", queue_id=""):
     pdf = page.get("content_type") == "application/pdf"
-    metadata = None if pdf else trafilatura.extract_metadata(page["html"], default_url=page["url"])
+    attachment_type = page.get("attachment_type")
+    metadata = None if pdf or attachment_type else trafilatura.extract_metadata(page["html"], default_url=page["url"])
     site_data = page.get("site_data")
     if pdf:
         content = "Original PDF saved alongside this note; no text extraction was performed."
+    elif attachment_type:
+        content = "OpenDocument export saved alongside this note; no text extraction was performed."
     elif "markdown" in page:
         content = page["markdown"]
     elif (urlparse(page["url"]).hostname == "wikidata.qlever.dev"
@@ -529,32 +534,41 @@ def make_note(page, captured, topic="", tags="", source_url="", queue_id=""):
         fields["queue_id"] = queue_id
     if pdf:
         fields["content_type"] = "application/pdf"
+    elif attachment_type:
+        fields["content_type"] = attachment_type
     if "markdown_url" in page:
         fields["markdown_url"] = page["markdown_url"]
     frontmatter = "\n".join(f"{key}: {json.dumps(value, ensure_ascii=False)}" for key, value in fields.items())
     return f"---\n{frontmatter}\n---\n\n{content.strip()}\n"
 
 
-def write_note(note, title, captured, root=Path("memory/kb/notes"), pdf=None):
+def write_note(note, title, captured, root=Path("memory/kb/notes"), pdf=None, attachment_data=None, extension=None):
+    if pdf is not None:
+        if attachment_data is not None or extension is not None:
+            raise ValueError("Specify only one attachment.")
+        attachment_data, extension = pdf, ".pdf"
+    if (attachment_data is None) != (extension is None) or (extension is not None and extension not in {".pdf", ".odt", ".ods", ".odp"}):
+        raise ValueError("Invalid attachment or extension.")
     directory = root / captured.strftime("%Y") / captured.strftime("%Y-%m") / captured.strftime("%Y-%m-%d")
     directory.mkdir(parents=True, exist_ok=True)
     stem = f'{captured.strftime("%H-%M-%S")}-{slugify(title)}'
     for number in range(1, 10000):
         suffix = "" if number == 1 else f"-{number}"
         path = directory / f"{stem}{suffix}.md"
-        attachment = path.with_suffix(".pdf")
-        if path.exists() or (pdf is not None and attachment.exists()):
+        attachment = path.with_suffix(extension) if extension else None
+        if path.exists() or (attachment is not None and attachment.exists()):
             continue
         with tempfile.TemporaryDirectory(dir=directory) as temp:
             temporary_note = Path(temp) / "note.md"
             with temporary_note.open("w", encoding="utf-8") as file:
-                file.write(note + (f"\n[Saved PDF]({attachment.name})\n" if pdf is not None else ""))
+                label = "PDF" if extension == ".pdf" else "OpenDocument"
+                file.write(note + (f"\n[Saved {label}]({attachment.name})\n" if attachment else ""))
                 file.flush()
                 os.fsync(file.fileno())
-            if pdf is not None:
-                temporary_pdf = Path(temp) / "document.pdf"
+            if attachment is not None:
+                temporary_pdf = Path(temp) / ("document" + extension)
                 with temporary_pdf.open("wb") as file:
-                    file.write(pdf)
+                    file.write(attachment_data)
                     file.flush()
                     os.fsync(file.fileno())
                 try:
@@ -564,15 +578,109 @@ def write_note(note, title, captured, root=Path("memory/kb/notes"), pdf=None):
             try:
                 os.link(temporary_note, path)
             except FileExistsError:
-                if pdf is not None:
+                if attachment is not None:
                     attachment.unlink()
                 continue
             except OSError:
-                if pdf is not None:
+                if attachment is not None:
                     attachment.unlink()
                 raise
             return path
     raise RuntimeError("Could not find an unused note filename.")
+
+
+DRIVE_FORMATS = {
+    "application/pdf": ("application/pdf", ".pdf"),
+    "application/vnd.google-apps.document": ("application/vnd.oasis.opendocument.text", ".odt"),
+    "application/vnd.google-apps.spreadsheet": ("application/vnd.oasis.opendocument.spreadsheet", ".ods"),
+    "application/vnd.google-apps.presentation": ("application/vnd.oasis.opendocument.presentation", ".odp"),
+}
+
+
+def drive_file_id(url):
+    parsed = urlsplit(url)
+    if parsed.scheme != "https":
+        return None
+    patterns = {
+        "drive.google.com": r"/file/d/([A-Za-z0-9_-]+)(?:/view)?/?",
+        "docs.google.com": r"/(?:document|spreadsheets|presentation)/d/([A-Za-z0-9_-]+)(?:/(?:edit|view))?/?",
+    }
+    match = re.fullmatch(patterns.get(parsed.hostname or "", r"(?!)"), parsed.path)
+    return match.group(1) if match else None
+
+
+def gws_drive(args, cwd=None):
+    try:
+        result = subprocess.run(["gws", "drive", "files", *args], cwd=cwd,
+                                capture_output=True, text=True, timeout=120, check=True)
+    except FileNotFoundError as exc:
+        raise RuntimeError("Google Workspace CLI (gws) is required for Drive exports.") from exc
+    except subprocess.CalledProcessError as exc:
+        raise RuntimeError(f"Google Drive request failed: {exc.stderr.strip() or exc.stdout.strip()}") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("Google Drive request timed out.") from exc
+    return result.stdout
+
+
+def export_drive(url, captured, root=Path("memory/kb/notes"), topic="", tags="", queue_id=""):
+    file_id = drive_file_id(validate_url(url))
+    if not file_id:
+        raise ValueError("Unsupported Google Drive file URL.")
+    if any(key.lower() == "resourcekey" for key, _ in parse_qsl(urlsplit(url).query)):
+        raise RuntimeError("Drive links requiring a resource key are not supported; no note was written.")
+    try:
+        metadata = json.loads(gws_drive(["get", "--params", json.dumps({
+            "fileId": file_id, "supportsAllDrives": True,
+            "fields": "id,name,mimeType,size,capabilities(canDownload)"
+        })]))
+    except json.JSONDecodeError as exc:
+        raise RuntimeError("Google Drive returned invalid file metadata.") from exc
+    if not isinstance(metadata, dict) or metadata.get("id") != file_id:
+        raise RuntimeError("Google Drive returned mismatched file metadata.")
+    if not isinstance(metadata.get("capabilities"), dict) or metadata["capabilities"].get("canDownload") is not True:
+        raise RuntimeError("Google Drive does not permit downloading this file.")
+    source_type = metadata.get("mimeType")
+    if source_type not in DRIVE_FORMATS:
+        raise RuntimeError(f"Unsupported Google Drive file type: {source_type}.")
+    output_type, extension = DRIVE_FORMATS[source_type]
+    name = metadata.get("name")
+    if not isinstance(name, str) or not name.strip():
+        raise RuntimeError("Google Drive did not return a file name.")
+    limit = 50 * 1024 * 1024
+    if source_type == "application/pdf":
+        size = metadata.get("size")
+        if not isinstance(size, str) or not size.isdigit() or int(size) > limit:
+            raise RuntimeError("Google Drive PDF size is missing or exceeds 50 MiB.")
+    with tempfile.TemporaryDirectory() as temp:
+        params = {"fileId": file_id}
+        if extension == ".pdf":
+            params.update({"alt": "media", "supportsAllDrives": True})
+            operation = "get"
+        else:
+            params["mimeType"] = output_type
+            operation = "export"
+        gws_drive([operation, "--params", json.dumps(params), "-o", "download"], cwd=temp)
+        path = Path(temp) / "download"
+        if not path.is_file() or path.stat().st_size > limit:
+            raise RuntimeError("Google Drive download is missing or exceeds 50 MiB.")
+        data = path.read_bytes()
+    if extension == ".pdf":
+        if not data.startswith(b"%PDF-"):
+            raise RuntimeError("Google Drive did not return a valid PDF.")
+    else:
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                info = archive.getinfo("mimetype")
+                valid = info.file_size < 128 and archive.read(info) == output_type.encode("ascii")
+        except (zipfile.BadZipFile, KeyError, OSError) as exc:
+            raise RuntimeError("Google Drive did not return a valid OpenDocument file.") from exc
+        if not valid:
+            raise RuntimeError("Google Drive returned an incorrect OpenDocument type.")
+    page = {"url": url, "title": name, "attachment_type": output_type}
+    if extension == ".pdf":
+        page["content_type"] = output_type
+    note = make_note(page, captured, topic, tags, queue_id=queue_id)
+    return write_note(note, name, captured, root, attachment_data=data, extension=extension)
 
 
 def export_pdf(page, captured, root=Path("memory/kb/notes"), topic="", tags="", source_url="", queue_id=""):
@@ -609,6 +717,15 @@ def main(argv=None):
         parser.error("--queue-id must contain 32 lowercase hexadecimal characters")
     try:
         validate_url(args.url)
+        if drive_file_id(args.url):
+            path = export_drive(args.url, datetime.now().astimezone(), args.notes_dir,
+                                topic=args.topic, tags=args.tags, queue_id=args.queue_id)
+            print(json.dumps({"note": str(path.resolve())}) if args.json else f"Note exported to {path}")
+            return 0
+        parsed = urlsplit(args.url)
+        if (parsed.hostname == "drive.google.com"
+                or parsed.hostname == "docs.google.com" and parsed.path.startswith(("/document/", "/spreadsheets/", "/presentation/"))):
+            raise RuntimeError("Unsupported Google Drive URL; no note was written.")
         page = open_and_fetch_tab(args.url) if args.open else fetch_tab(args.url)
         validate_url(page["url"])
         page = prefer_markdown(page)
