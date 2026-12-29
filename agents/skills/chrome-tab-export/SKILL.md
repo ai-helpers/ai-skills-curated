@@ -49,9 +49,10 @@ uv run --script "$CHROME_SKILL/scripts/chrome_tab_export.py" \
   "https://example.com/article"
 ```
 
-Optional flags are `--notes-dir "/path/to/notes"`, `--topic "Data engineering"`,
+Optional flags are `--notes-dir "/path/to/notes"`, `--docs-dir "/path/to/documents/local"`, `--topic "Data engineering"`,
 and `--tags "quality,metrics"`. Reject URLs containing credentials, tokens, or
 other secrets before execution. Do not place sensitive URLs in Git.
+When `--docs-dir` is specified (or when `<notes-dir>/../documents/local` already exists), binary attachments (`.pdf`, `.odt`, `.ods`, `.odp`) are stored in the parallel dated directory under that documents root (typically Git-ignored in `notes-repo` repositories) and linked by relative path from the Markdown note. Otherwise, attachments are saved beside the Markdown note.
 
 HTML capture uses the loaded, signed-in tab, filters hidden material, and
 preserves readable structure, links, tables, and available equations. Extraction
@@ -73,7 +74,7 @@ tab state, ahead of the loaded results. Result rows not loaded into the page
 to finish before capture: QLever saves changes after a short debounce. If the
 active query cannot be identified, export fails rather than omitting it.
 
-PDF tabs, including arXiv `/pdf/` URLs, save the original `.pdf` beside a simple
+PDF tabs, including arXiv `/pdf/` URLs, save the original `.pdf` in `--docs-dir` (or `<notes-dir>/../documents/local` if present, otherwise beside the note) and write a simple
 Markdown note. The note contains the source URL, timezone-qualified capture
 timestamp, topic, tags, and a relative PDF link. Downloads are limited to 50 MiB,
 checked for a PDF header, and do **not** reuse browser cookies. Authentication
@@ -81,8 +82,8 @@ pages or download failures must remain errors. At extensionless URLs, native PDF
 detection depends on Chrome exposing the document or viewer to JavaScript.
 
 Google Drive PDFs are downloaded through `gws`; Google Docs, Sheets, and Slides
-are exported respectively as `.odt`, `.ods`, and `.odp`. Each is stored next
-to a Markdown note linking the attachment and recording the supplied source URL.
+are exported respectively as `.odt`, `.ods`, and `.odp`. Each is stored in `--docs-dir` (or `<notes-dir>/../documents/local` if present, otherwise beside the note) and linked from
+a Markdown note recording the supplied source URL.
 `?usp=sharing` is accepted without requiring an exact Chrome tab URL. Drive
 must report `canDownload`; denied or unsupported exports fail without writing a
 note. Resource-key links are not supported. Never bypass Drive restrictions.

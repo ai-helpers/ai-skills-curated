@@ -489,15 +489,33 @@ def extract_linkedin_messaging(tree):
     return "\n\n".join(parts)
 
 
-def make_note(page, captured, topic="", tags="", source_url="", queue_id=""):
+def resolve_docs_dir(notes_root, docs_root=None):
+    """Resolve the documents directory for binary attachments, or None for sibling storage."""
+    if docs_root is not None:
+        return Path(docs_root)
+    candidate = Path(notes_root).parent / "documents" / "local"
+    if candidate.is_dir():
+        return candidate
+    return None
+
+
+def make_note(page, captured, topic="", tags="", source_url="", queue_id="", separated_docs=False):
     pdf = page.get("content_type") == "application/pdf"
     attachment_type = page.get("attachment_type")
     metadata = None if pdf or attachment_type else trafilatura.extract_metadata(page["html"], default_url=page["url"])
     site_data = page.get("site_data")
     if pdf:
-        content = "Original PDF saved alongside this note; no text extraction was performed."
+        content = (
+            "Original PDF saved in the local documents directory; no text extraction was performed."
+            if separated_docs
+            else "Original PDF saved alongside this note; no text extraction was performed."
+        )
     elif attachment_type:
-        content = "OpenDocument export saved alongside this note; no text extraction was performed."
+        content = (
+            "OpenDocument export saved in the local documents directory; no text extraction was performed."
+            if separated_docs
+            else "OpenDocument export saved alongside this note; no text extraction was performed."
+        )
     elif "markdown" in page:
         content = page["markdown"]
     elif (urlparse(page["url"]).hostname == "wikidata.qlever.dev"
@@ -542,50 +560,57 @@ def make_note(page, captured, topic="", tags="", source_url="", queue_id=""):
     return f"---\n{frontmatter}\n---\n\n{content.strip()}\n"
 
 
-def write_note(note, title, captured, root=Path("memory/kb/notes"), pdf=None, attachment_data=None, extension=None):
+def write_note(note, title, captured, root=Path("memory/kb/notes"), pdf=None, attachment_data=None, extension=None, docs_root=None):
     if pdf is not None:
         if attachment_data is not None or extension is not None:
             raise ValueError("Specify only one attachment.")
         attachment_data, extension = pdf, ".pdf"
     if (attachment_data is None) != (extension is None) or (extension is not None and extension not in {".pdf", ".odt", ".ods", ".odp"}):
         raise ValueError("Invalid attachment or extension.")
-    directory = root / captured.strftime("%Y") / captured.strftime("%Y-%m") / captured.strftime("%Y-%m-%d")
+    date_parts = Path(captured.strftime("%Y")) / captured.strftime("%Y-%m") / captured.strftime("%Y-%m-%d")
+    directory = Path(root) / date_parts
     directory.mkdir(parents=True, exist_ok=True)
+    resolved_docs = resolve_docs_dir(root, docs_root)
+    attachment_dir = (resolved_docs / date_parts) if (attachment_data is not None and resolved_docs is not None) else directory
+    if attachment_data is not None:
+        attachment_dir.mkdir(parents=True, exist_ok=True)
     stem = f'{captured.strftime("%H-%M-%S")}-{slugify(title)}'
     for number in range(1, 10000):
         suffix = "" if number == 1 else f"-{number}"
         path = directory / f"{stem}{suffix}.md"
-        attachment = path.with_suffix(extension) if extension else None
+        attachment = (attachment_dir / f"{stem}{suffix}{extension}") if extension else None
         if path.exists() or (attachment is not None and attachment.exists()):
             continue
-        with tempfile.TemporaryDirectory(dir=directory) as temp:
-            temporary_note = Path(temp) / "note.md"
-            with temporary_note.open("w", encoding="utf-8") as file:
-                label = "PDF" if extension == ".pdf" else "OpenDocument"
-                file.write(note + (f"\n[Saved {label}]({attachment.name})\n" if attachment else ""))
-                file.flush()
-                os.fsync(file.fileno())
-            if attachment is not None:
-                temporary_pdf = Path(temp) / ("document" + extension)
-                with temporary_pdf.open("wb") as file:
+        link_target = Path(os.path.relpath(attachment, start=directory)).as_posix() if attachment is not None else None
+        if attachment is not None:
+            with tempfile.TemporaryDirectory(dir=attachment_dir) as doc_temp:
+                temporary_doc = Path(doc_temp) / ("document" + extension)
+                with temporary_doc.open("wb") as file:
                     file.write(attachment_data)
                     file.flush()
                     os.fsync(file.fileno())
                 try:
-                    os.link(temporary_pdf, attachment)
+                    os.link(temporary_doc, attachment)
                 except FileExistsError:
                     continue
-            try:
+        try:
+            with tempfile.TemporaryDirectory(dir=directory) as note_temp:
+                temporary_note = Path(note_temp) / "note.md"
+                with temporary_note.open("w", encoding="utf-8") as file:
+                    label = "PDF" if extension == ".pdf" else "OpenDocument"
+                    file.write(note + (f"\n[Saved {label}]({link_target})\n" if link_target else ""))
+                    file.flush()
+                    os.fsync(file.fileno())
                 os.link(temporary_note, path)
-            except FileExistsError:
-                if attachment is not None:
-                    attachment.unlink()
-                continue
-            except OSError:
-                if attachment is not None:
-                    attachment.unlink()
-                raise
-            return path
+                return path
+        except FileExistsError:
+            if attachment is not None and attachment.exists():
+                attachment.unlink()
+            continue
+        except OSError:
+            if attachment is not None and attachment.exists():
+                attachment.unlink()
+            raise
     raise RuntimeError("Could not find an unused note filename.")
 
 
@@ -622,7 +647,7 @@ def gws_drive(args, cwd=None):
     return result.stdout
 
 
-def export_drive(url, captured, root=Path("memory/kb/notes"), topic="", tags="", queue_id=""):
+def export_drive(url, captured, root=Path("memory/kb/notes"), topic="", tags="", queue_id="", docs_root=None):
     file_id = drive_file_id(validate_url(url))
     if not file_id:
         raise ValueError("Unsupported Google Drive file URL.")
@@ -679,11 +704,12 @@ def export_drive(url, captured, root=Path("memory/kb/notes"), topic="", tags="",
     page = {"url": url, "title": name, "attachment_type": output_type}
     if extension == ".pdf":
         page["content_type"] = output_type
-    note = make_note(page, captured, topic, tags, queue_id=queue_id)
-    return write_note(note, name, captured, root, attachment_data=data, extension=extension)
+    separated_docs = resolve_docs_dir(root, docs_root) is not None
+    note = make_note(page, captured, topic, tags, queue_id=queue_id, separated_docs=separated_docs)
+    return write_note(note, name, captured, root, attachment_data=data, extension=extension, docs_root=docs_root)
 
 
-def export_pdf(page, captured, root=Path("memory/kb/notes"), topic="", tags="", source_url="", queue_id=""):
+def export_pdf(page, captured, root=Path("memory/kb/notes"), topic="", tags="", source_url="", queue_id="", docs_root=None):
     url = validate_url(page["url"])
     try:
         with urlopen(Request(url, headers={"User-Agent": "ai-kb-da-notes/0.1"}), timeout=60) as response:
@@ -697,8 +723,9 @@ def export_pdf(page, captured, root=Path("memory/kb/notes"), topic="", tags="", 
         raise RuntimeError("Download did not return a PDF (possibly a sign-in page); no note was written.")
     title = page.get("title", "").strip() or unquote(urlparse(final_url).path).rstrip("/").rsplit("/", 1)[-1] or "PDF"
     downloaded = {**page, "url": final_url, "title": title, "content_type": "application/pdf"}
-    note = make_note(downloaded, captured, topic, tags, source_url or url, queue_id)
-    return write_note(note, title, captured, root, pdf=pdf)
+    separated_docs = resolve_docs_dir(root, docs_root) is not None
+    note = make_note(downloaded, captured, topic, tags, source_url or url, queue_id, separated_docs=separated_docs)
+    return write_note(note, title, captured, root, pdf=pdf, docs_root=docs_root)
 
 
 def main(argv=None):
@@ -707,6 +734,7 @@ def main(argv=None):
     parser.add_argument("--topic", default=os.environ.get("TOPIC", ""), help="Override the detected topic")
     parser.add_argument("--tags", default=os.environ.get("TAGS", ""), help="Comma-separated tags")
     parser.add_argument("--notes-dir", type=Path, default=Path("memory/kb/notes"), help="Destination notes directory, relative to the working directory")
+    parser.add_argument("--docs-dir", type=Path, default=Path(os.environ["DOCS_DIR"]) if os.environ.get("DOCS_DIR") else None, help="Destination documents directory for binary attachments (defaults to <notes_dir>/../documents/local when present)")
     parser.add_argument("--open", action="store_true", help="Open a new tab in the front Chrome window instead of selecting an existing tab")
     parser.add_argument("--queue-id", default="", help="Queue entry ID for retry-safe processing")
     parser.add_argument("--json", action="store_true", help="Print a JSON object with the absolute note path on success")
@@ -719,7 +747,7 @@ def main(argv=None):
         validate_url(args.url)
         if drive_file_id(args.url):
             path = export_drive(args.url, datetime.now().astimezone(), args.notes_dir,
-                                topic=args.topic, tags=args.tags, queue_id=args.queue_id)
+                                topic=args.topic, tags=args.tags, queue_id=args.queue_id, docs_root=args.docs_dir)
             print(json.dumps({"note": str(path.resolve())}) if args.json else f"Note exported to {path}")
             return 0
         parsed = urlsplit(args.url)
@@ -731,7 +759,7 @@ def main(argv=None):
         page = prefer_markdown(page)
         captured = datetime.now().astimezone()
         if page.get("content_type") == "application/pdf":
-            path = export_pdf(page, captured, args.notes_dir, topic=args.topic, tags=args.tags, source_url=args.url, queue_id=args.queue_id)
+            path = export_pdf(page, captured, args.notes_dir, topic=args.topic, tags=args.tags, source_url=args.url, queue_id=args.queue_id, docs_root=args.docs_dir)
         else:
             note = make_note(page, captured, args.topic, args.tags, source_url=args.url, queue_id=args.queue_id)
             title = filename_title(note, page) if args.open else page["title"]

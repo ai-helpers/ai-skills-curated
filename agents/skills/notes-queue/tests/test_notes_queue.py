@@ -65,10 +65,10 @@ class QueueTests(unittest.TestCase):
         with patch.object(queue.subprocess, "run", side_effect=self.complete_export) as run:
             self.assertEqual(queue.process(self.notes, self.exporter), 0)
         command = run.call_args.args[0]
-        self.assertEqual(command[:4], ["uv", "run", "--script", str(self.exporter)])
+        self.assertEqual(command[:4], ["uv", "run", "--script", str(self.exporter.resolve())])
         self.assertIn("--open", command)
         self.assertIn("--json", command)
-        self.assertEqual(command[command.index("--notes-dir") + 1], str(self.notes))
+        self.assertEqual(command[command.index("--notes-dir") + 1], str(self.notes.resolve()))
         self.assertFalse(pending.exists())
         receipt = json.loads((self.notes / "processed" / pending.name).read_text())
         self.assertTrue((self.notes / receipt["note"]).is_file())
@@ -128,6 +128,45 @@ class QueueTests(unittest.TestCase):
                 self.assertTrue(pending.exists())
                 note.with_suffix(extension).write_bytes(b"attachment")
                 self.assertEqual(queue.process(self.notes, self.exporter), 0)
+
+    def test_separated_docs_dir_attachment_verification_and_forwarding(self):
+        docs = self.root / "documents" / "local"
+        docs.mkdir(parents=True)
+        pending = queue.save("https://example.com/paper.pdf", self.notes)
+        entry = queue.read_entry(pending)
+
+        def export_to_docs(command, **kwargs):
+            self.assertEqual(command[command.index("--docs-dir") + 1], str(docs.resolve()))
+            note_dir = self.notes / "2026" / "2026-12" / "2026-12-28"
+            doc_dir = docs / "2026" / "2026-12" / "2026-12-28"
+            note_dir.mkdir(parents=True, exist_ok=True)
+            doc_dir.mkdir(parents=True, exist_ok=True)
+            pdf = doc_dir / "paper.pdf"
+            pdf.write_bytes(b"%PDF-1.7\n%%EOF\n")
+            note = note_dir / "paper.md"
+            note.write_text(
+                f'---\nurl: "{entry["url"]}"\nqueue_id: "{entry["id"]}"\n'
+                'content_type: "application/pdf"\n---\n\n'
+                '[Saved PDF](../../../../documents/local/2026/2026-12/2026-12-28/paper.pdf)\n'
+            )
+            return subprocess.CompletedProcess(command, 0, json.dumps({"note": str(note)}), "")
+
+        with patch.object(queue.subprocess, "run", side_effect=export_to_docs):
+            self.assertEqual(queue.process(self.notes, self.exporter), 0)
+        self.assertFalse(pending.exists())
+
+        pending2 = queue.save("https://example.com/paper2.pdf", self.notes)
+        entry2 = queue.read_entry(pending2)
+        note_dir = self.notes / "2026" / "2026-12" / "2026-12-28"
+        note2 = note_dir / "paper2.md"
+        note2.write_text(
+            f'---\nurl: "{entry2["url"]}"\nqueue_id: "{entry2["id"]}"\n'
+            'content_type: "application/pdf"\n---\n\n'
+            '[Saved PDF](../../../../documents/local/2026/2026-12/2026-12-28/missing.pdf)\n'
+        )
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(queue.process(self.notes, self.exporter), 1)
+        self.assertTrue(pending2.exists())
 
     def test_invalid_or_outside_exporter_output_does_not_archive(self):
         pending = queue.save(self.url, self.notes)

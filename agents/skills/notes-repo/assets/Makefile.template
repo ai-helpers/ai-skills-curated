@@ -1,0 +1,41 @@
+.PHONY: init tab-export notes-save notes-queue notes-process-queue migrate-docs index index-rdf index-status search
+
+SKILLS_DIR ?= $(abspath $(CURDIR)/../ai-skills-curated/agents/skills)
+CHROME_SKILL := $(SKILLS_DIR)/chrome-tab-export
+QUEUE_SKILL := $(SKILLS_DIR)/notes-queue
+NOTES_REPO_SKILL := $(SKILLS_DIR)/notes-repo
+DOCS_LOCAL_DIR := memory/kb/documents/local
+
+init:
+	uv sync
+
+tab-export: export TAB := $(TAB)
+tab-export: export TOPIC := $(TOPIC)
+tab-export: export TAGS := $(TAGS)
+tab-export: export DOCS_DIR := $(DOCS_LOCAL_DIR)
+tab-export:
+	uv run --script "$(CHROME_SKILL)/scripts/chrome_tab_export.py"
+
+notes-save: export URL := $(URL)
+notes-save:
+	python3 "$(QUEUE_SKILL)/scripts/notes_queue.py" save
+
+notes-queue: notes-process-queue
+
+notes-process-queue:
+	python3 "$(QUEUE_SKILL)/scripts/notes_queue.py" process --exporter "$(CHROME_SKILL)/scripts/chrome_tab_export.py" --docs-dir "$(DOCS_LOCAL_DIR)"
+
+migrate-docs:
+	uv run --script "$(NOTES_REPO_SKILL)/scripts/notes_repo.py" migrate-docs
+
+index:
+	uv run --script "$(NOTES_REPO_SKILL)/scripts/notes_repo.py" index
+
+index-rdf:
+	uv run --script "$(NOTES_REPO_SKILL)/scripts/notes_repo.py" index --rdf build/notes-graph.ttl
+
+index-status:
+	uv run --script "$(NOTES_REPO_SKILL)/scripts/notes_repo.py" status
+
+search:
+	uv run --script "$(NOTES_REPO_SKILL)/scripts/notes_repo.py" search $(QUERY)

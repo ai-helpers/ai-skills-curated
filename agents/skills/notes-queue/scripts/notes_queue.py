@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,16 @@ from urllib.parse import parse_qsl, urlsplit
 
 
 NOTES = Path("memory/kb/notes")
+
+
+def resolve_docs_dir(notes, docs_dir=None):
+    """Return the documents root for binary attachments, or None for sibling storage."""
+    if docs_dir is not None:
+        return Path(docs_dir)
+    candidate = Path(notes).parent / "documents" / "local"
+    if candidate.is_dir():
+        return candidate
+    return None
 
 
 def write_json_once(path, data):
@@ -76,7 +87,26 @@ def read_entry(path):
     return entry
 
 
-def existing_note(notes, entry):
+def _attachment_exists(note_path, extension, notes, docs_dir=None):
+    if note_path.with_suffix(extension).is_file():
+        return True
+    resolved_notes = notes.resolve()
+    resolved_docs = resolve_docs_dir(notes, docs_dir)
+    allowed_roots = [resolved_notes, resolved_notes.parent]
+    if resolved_docs is not None:
+        allowed_roots.append(resolved_docs.resolve())
+    content = note_path.read_text(encoding="utf-8")
+    for match in re.finditer(r"\[[^\]]+\]\(([^)\s]+)\)", content):
+        target = match.group(1)
+        if not target.lower().endswith(extension):
+            continue
+        candidate = (note_path.parent / target).resolve()
+        if any(candidate.is_relative_to(root) for root in allowed_roots) and candidate.is_file():
+            return True
+    return False
+
+
+def existing_note(notes, entry, docs_dir=None):
     entry_id = entry["id"]
     matches = []
     for path in notes.glob("????/????-??/????-??-??/*.md"):
@@ -112,7 +142,7 @@ def existing_note(notes, entry):
         }
         content_type = json.loads(fields.get("content_type", "null"))
         extension = extensions.get(content_type)
-        if extension and not path.with_suffix(extension).is_file():
+        if extension and not _attachment_exists(path, extension, notes, docs_dir=docs_dir):
             raise RuntimeError(f"Previously exported attachment is missing: {path}")
         return path
     return None
@@ -134,15 +164,18 @@ def archive(entry, queue_path, note_path, notes):
     queue_path.unlink()
 
 
-def export_entry(entry, notes, exporter):
+def export_entry(entry, notes, exporter, docs_dir=None):
     if not exporter.is_file():
         raise RuntimeError(f"Chrome exporter script is missing: {exporter}; install chrome-tab-export.")
+    resolved_docs = resolve_docs_dir(notes, docs_dir)
+    command = [
+        "uv", "run", "--script", str(exporter.resolve()), entry["url"], "--open",
+        "--notes-dir", str(notes.resolve()), "--queue-id", entry["id"], "--json",
+    ]
+    if resolved_docs is not None:
+        command.extend(["--docs-dir", str(resolved_docs.resolve())])
     try:
-        result = subprocess.run(
-            ["uv", "run", "--script", str(exporter.resolve()), entry["url"], "--open",
-             "--notes-dir", str(notes.resolve()), "--queue-id", entry["id"], "--json"],
-            capture_output=True, text=True, check=True,
-        )
+        result = subprocess.run(command, capture_output=True, text=True, check=True)
     except FileNotFoundError as exc:
         raise RuntimeError("uv is required to process queued URLs.") from exc
     except subprocess.CalledProcessError as exc:
@@ -154,14 +187,15 @@ def export_entry(entry, notes, exporter):
     if not isinstance(data, dict) or set(data) != {"note"} or not isinstance(data["note"], str):
         raise RuntimeError("Chrome exporter returned invalid note data; the request remains queued.")
     path = Path(data["note"]).resolve()
-    if not path.is_relative_to(notes.resolve()) or not path.is_file() or existing_note(notes, entry) != path:
+    if not path.is_relative_to(notes.resolve()) or not path.is_file() or existing_note(notes, entry, docs_dir=resolved_docs) != path:
         raise RuntimeError("Cannot verify the exported note; the request remains queued.")
     return path
 
 
-def process(notes=NOTES, exporter=None):
+def process(notes=NOTES, exporter=None, docs_dir=None):
     import fcntl
     notes = notes.resolve()
+    resolved_docs = resolve_docs_dir(notes, docs_dir)
 
     # Keep a process lock outside the repository so it is never committed.
     lock_name = hashlib.sha256(str(notes.resolve()).encode()).hexdigest()
@@ -184,11 +218,11 @@ def process(notes=NOTES, exporter=None):
             print("No queued notes.")
         for _, _, path, entry in sorted(entries):
             try:
-                note_path = existing_note(notes, entry)
+                note_path = existing_note(notes, entry, docs_dir=resolved_docs)
                 if note_path is None:
                     if exporter is None:
                         raise RuntimeError("An installed chrome-tab-export script is required to process URLs.")
-                    note_path = export_entry(entry, notes, Path(exporter))
+                    note_path = export_entry(entry, notes, Path(exporter), docs_dir=resolved_docs)
                 archive(entry, path, note_path, notes)
                 print(f"Exported {entry['url']} -> {note_path}")
             except (ValueError, RuntimeError, OSError) as exc:
@@ -205,6 +239,7 @@ def main(argv=None):
     save_parser.add_argument("--notes-dir", type=Path, default=NOTES, help="Destination notes directory, relative to the working directory")
     process_parser = subparsers.add_parser("process", help="Export queued URLs using the front Chrome window")
     process_parser.add_argument("--notes-dir", type=Path, default=NOTES, help="Notes directory containing incoming requests")
+    process_parser.add_argument("--docs-dir", type=Path, default=Path(os.environ["DOCS_DIR"]) if os.environ.get("DOCS_DIR") else None, help="Destination documents directory for binary attachments (defaults to <notes_dir>/../documents/local when present)")
     process_parser.add_argument("--exporter", type=Path, required=True, help="Installed chrome-tab-export/scripts/chrome_tab_export.py path")
     args = parser.parse_args(argv)
     try:
@@ -213,7 +248,7 @@ def main(argv=None):
                 parser.error("a URL is required")
             print(f"Queued {save(args.url, args.notes_dir)}")
         else:
-            return 1 if process(args.notes_dir, args.exporter) else 0
+            return 1 if process(args.notes_dir, args.exporter, docs_dir=args.docs_dir) else 0
     except (ValueError, RuntimeError, OSError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1

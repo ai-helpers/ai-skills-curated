@@ -17,7 +17,7 @@
         * [Spark Declarative Pipelines (`AUTO CDC`) & SCD2](#spark-declarative-pipelines-auto-cdc--scd2)
         * [Unity Catalog setup](#unity-catalog-setup)
         * [PostgreSQL Local Server & Database/User Provisioning](#postgresql-local-server--databaseuser-provisioning)
-        * [Chrome tab export & Notes queue](#chrome-tab-export--notes-queue)
+        * [Chrome tab export, Notes queue & Notes repo](#chrome-tab-export-notes-queue--notes-repo)
     * [Data Engineering Helpers](#data-engineering-helpers)
   * [Getting started](#getting-started)
     * [List the skills already installed](#list-the-skills-already-installed)
@@ -100,12 +100,18 @@ these companies.
 * [`postgresql-local-server`](https://github.com/ai-helpers/ai-skills-curated/tree/main/agents/skills/postgresql-local-server) — install, configure, and run local PostgreSQL on macOS (Homebrew), Fedora/RHEL (`dnf` + `systemd` + SELinux), and Ubuntu/Debian (`apt` + `systemd`).
 * [`postgresql-db-user-setup`](https://github.com/ai-helpers/ai-skills-curated/tree/main/agents/skills/postgresql-db-user-setup) — provision PostgreSQL databases, roles, schemas, and privileges (including Unity Catalog `ucdb`/`ucdba`, Iceberg, SQLMesh, Airflow, OpenTREP, and UUID service principals).
 
-##### Chrome tab export & Notes queue
+##### Chrome tab export, Notes queue & Notes repo
 
 * [`chrome-tab-export`](agents/skills/chrome-tab-export) - standalone Chrome tab
-  exporter for signed-in HTML pages and PDF attachments with Markdown metadata.
+  exporter for signed-in HTML pages and PDF/OpenDocument attachments with
+  Markdown metadata (supports separated `--docs-dir`).
 * [`notes-queue`](agents/skills/notes-queue) - dependency-free URL saving and
   retry-safe batch processing through the separately installed exporter.
+* [`notes-repo`](agents/skills/notes-repo) - initialize, migrate binary
+  documents out of Git (`memory/kb/documents/local/`), register cloud-only
+  drives (`driveNNN`), build a local SQLite FTS5 + optional RDF/Turtle index,
+  and run `search:` queries across local notes, documents, `--driveNNN`,
+  `--wd` (QLever Wikidata), and `--osm` (QLever OpenStreetMap).
 * Saving works on any host with Python. Browser processing runs on the user's
   macOS laptop with Chrome and `uv`; neither skill performs Git operations.
   Private notes remain in the user's chosen notes directory, never this public

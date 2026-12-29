@@ -63,7 +63,7 @@ python3 "$QUEUE_SKILL/scripts/notes_queue.py" process \
   --exporter "$CHROME_SKILL/scripts/chrome_tab_export.py"
 ```
 
-Use `--notes-dir` when the queue has a nondefault root. The processor invokes the
+Use `--notes-dir` when the queue has a nondefault root, and `--docs-dir` (or `DOCS_DIR`) when binary attachments belong in a separate documents directory (auto-detected if `<notes-dir>/../documents/local` exists). The processor invokes the
 exporter with `uv run --script`, opens URLs in new tabs in the front Chrome
 window, and processes older requests first. Do not close user tabs automatically.
 

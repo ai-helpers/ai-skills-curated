@@ -555,10 +555,36 @@ console.log(eval(capture));
             self.assertEqual(set(result), {"note"})
             note = Path(result["note"])
             self.assertTrue(note.is_absolute())
-            self.assertTrue(note.is_relative_to(Path(temp)))
+            self.assertTrue(note.is_relative_to(Path(temp).resolve()))
             self.assertIn(f'queue_id: "{entry_id}"', note.read_text())
             self.assertIn('requested_url: "https://example.com/original"', note.read_text())
         fetch.assert_called_once_with("https://example.com/original")
+
+    @patch.object(export, "urlopen")
+    def test_pdf_download_with_separated_docs_dir_and_autodetect(self, open_url):
+        page = {"content_type": "application/pdf", "url": "https://arxiv.org/pdf/2111.10692", "title": ""}
+        pdf = b"%PDF-1.7\nPDF contents\n%%EOF\n"
+        response = open_url.return_value.__enter__.return_value
+        response.geturl.return_value = page["url"]
+        response.read.return_value = pdf
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            notes = base / "kb" / "notes"
+            docs = base / "kb" / "documents" / "local"
+            docs.mkdir(parents=True)
+            note = export.export_pdf(page, self.captured, notes)
+            expected_pdf = docs / "2026" / "2026-12" / "2026-12-20" / note.with_suffix(".pdf").name
+            self.assertTrue(expected_pdf.is_file())
+            self.assertEqual(expected_pdf.read_bytes(), pdf)
+            self.assertFalse(note.with_suffix(".pdf").exists())
+            expected_rel = f"../../../../documents/local/2026/2026-12/2026-12-20/{expected_pdf.name}"
+            self.assertIn(f"[Saved PDF]({expected_rel})", note.read_text())
+
+            custom_docs = base / "custom-docs"
+            second = export.export_pdf(page, self.captured, notes, docs_root=custom_docs)
+            second_pdf = custom_docs / "2026" / "2026-12" / "2026-12-20" / second.with_suffix(".pdf").name
+            self.assertTrue(second_pdf.is_file())
+            self.assertNotEqual(note, second)
 
     @patch.object(export, "fetch_tab")
     def test_secret_urls_are_rejected_before_capture(self, fetch):
