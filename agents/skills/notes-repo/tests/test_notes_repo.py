@@ -128,9 +128,24 @@ class NotesRepoTests(unittest.TestCase):
         url = "https://drive.google.com/drive/folders/0BwKITpyjB9nJMTg4NjM5NjEtNGVlMS00MDJmLWJmYTUtOTdhOWY1ZDEyMjVm?resourcekey=0-53U_7MtJ02g0pJwbZRSq8Q&usp=drive_link"
         added = nr.cloud_add(self.root, drive_id="drive001", name="Development", url_or_id=url, mount_path=str(mount))
         self.assertEqual(added["entry"]["folder_id"], "0BwKITpyjB9nJMTg4NjM5NjEtNGVlMS00MDJmLWJmYTUtOTdhOWY1ZDEyMjVm")
+        self.assertEqual(added["entry"]["url"], "https://drive.google.com/drive/folders/0BwKITpyjB9nJMTg4NjM5NjEtNGVlMS00MDJmLWJmYTUtOTdhOWY1ZDEyMjVm")
+        self.assertNotIn("mount_path", added["entry"])
         self.assertNotIn("resourcekey", json.dumps(added["entry"]))
+        shared_text = (self.root / "memory/kb/cloud-drives.json").read_text()
+        self.assertNotIn("mount_path", shared_text)
+        self.assertNotIn("fake_cloud_mount", shared_text)
+        local_cfg = json.loads((self.root / "memory/kb/documents/cloud/local-drives.json").read_text())
+        self.assertIn("fake_cloud_mount", local_cfg["drives"]["drive001"]["mount_path"])
         self.assertEqual(added["symlink"], "memory/kb/documents/cloud/drive001")
         self.assertTrue((self.root / "memory/kb/documents/cloud/drive001").is_symlink())
+
+        # A collaborator can re-link a different local mount without altering shared cloud-drives.json.
+        mount2 = self.root / "collaborator_mount"
+        mount2.mkdir()
+        relinked = nr.cloud_link(self.root, drive_id="drive001", mount_path=str(mount2))
+        self.assertEqual(relinked["linked"][0]["symlink"], "memory/kb/documents/cloud/drive001")
+        self.assertEqual((self.root / "memory/kb/documents/cloud/drive001").resolve(), mount2.resolve())
+        self.assertEqual((self.root / "memory/kb/cloud-drives.json").read_text(), shared_text)
 
         pages = {
             "0BwKITpyjB9nJMTg4NjM5NjEtNGVlMS00MDJmLWJmYTUtOTdhOWY1ZDEyMjVm": {

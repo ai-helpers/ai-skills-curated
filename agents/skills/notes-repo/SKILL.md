@@ -21,7 +21,7 @@ migrate, index, and search a Markdown-first note repository.
   Makefile                       # Wrapper targets wired to installed skills
   memory/
     kb/
-      cloud-drives.json          # Non-secret registry of driveNNN cloud sources
+      cloud-drives.json          # Shared, non-secret registry (drive_id, folder_id, url, mode)
       notes/                     # Git-tracked Markdown notes & queue state
         YYYY/YYYY-MM/YYYY-MM-DD/
           HH-MM-SS-<slug>.md
@@ -32,6 +32,7 @@ migrate, index, and search a Markdown-first note repository.
           YYYY/YYYY-MM/YYYY-MM-DD/
             HH-MM-SS-<slug>.<ext>
         cloud/
+          local-drives.json      # Per-user Git-ignored mount_path overrides
           drive001 -> ...        # Optional symlink to CloudStorage / mount
   build/
     notes-index.sqlite           # Git-ignored FTS5 search database
@@ -78,12 +79,16 @@ Drive for Desktop / OneDrive Files On-Demand) without downloading binary copies
 to the laptop SSD:
 
 ```sh
-# Register a Google Drive folder as drive001 (extracts folder ID, omits resourcekey from Git)
+# Register a shared Google Drive folder as drive001 (stores shared folder_id & url in cloud-drives.json;
+# personal mount_path goes only into Git-ignored memory/kb/documents/cloud/local-drives.json)
 uv run --script "$NOTES_REPO_SKILL/scripts/notes_repo.py" cloud-add \
   --drive-id drive001 \
   --name "Development" \
   --url "https://drive.google.com/drive/folders/<FOLDER_ID>" \
   --mount-path "$HOME/Library/CloudStorage/GoogleDrive-user@example.com/My Drive/Development"
+
+# Collaborators on a shared repo can link their own CloudStorage mount locally without touching Git:
+uv run --script "$NOTES_REPO_SKILL/scripts/notes_repo.py" cloud-link --drive-id drive001
 
 # Index cloud folder metadata (and optionally Google Docs plain text) into build/notes-index.sqlite
 uv run --script "$NOTES_REPO_SKILL/scripts/notes_repo.py" cloud-index --drive-id drive001

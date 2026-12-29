@@ -6,7 +6,8 @@ This repository manages private Markdown notes and Git-ignored binary/cloud docu
 
 - `memory/kb/notes/`: Git-tracked Markdown notes (`YYYY/YYYY-MM/YYYY-MM-DD/`), `incoming/`, `processed/`.
 - `memory/kb/documents/local/`: Git-ignored binary attachments (`.pdf`, `.odt`, `.ods`, `.odp`).
-- `memory/kb/documents/cloud/driveNNN`: Git-ignored cloud mounts/links registered in `memory/kb/cloud-drives.json`.
+- `memory/kb/cloud-drives.json`: Shared registry of cloud folder IDs and URLs (no personal paths or emails).
+- `memory/kb/documents/cloud/local-drives.json` & `driveNNN`: Git-ignored per-user local mount paths and symlinks.
 - `build/notes-index.sqlite`: Git-ignored FTS5 search index.
 
 ## `search:` Command Shortcut

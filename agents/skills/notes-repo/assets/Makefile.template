@@ -1,4 +1,4 @@
-.PHONY: init tab-export notes-save notes-queue notes-process-queue migrate-docs index index-rdf index-status search
+.PHONY: init tab-export notes-save notes-queue notes-process-queue migrate-docs index index-rdf index-status cloud-link cloud-index search
 
 SKILLS_DIR ?= $(abspath $(CURDIR)/../ai-skills-curated/agents/skills)
 CHROME_SKILL := $(SKILLS_DIR)/chrome-tab-export
@@ -36,6 +36,12 @@ index-rdf:
 
 index-status:
 	uv run --script "$(NOTES_REPO_SKILL)/scripts/notes_repo.py" status
+
+cloud-link:
+	uv run --script "$(NOTES_REPO_SKILL)/scripts/notes_repo.py" cloud-link
+
+cloud-index:
+	uv run --script "$(NOTES_REPO_SKILL)/scripts/notes_repo.py" cloud-index
 
 search:
 	uv run --script "$(NOTES_REPO_SKILL)/scripts/notes_repo.py" search $(QUERY)

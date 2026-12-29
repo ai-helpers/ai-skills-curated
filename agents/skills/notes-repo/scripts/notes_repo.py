@@ -30,6 +30,7 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 DEFAULT_NOTES_DIR = Path("memory/kb/notes")
 DEFAULT_DOCS_DIR = Path("memory/kb/documents")
 DEFAULT_CLOUD_CONFIG = Path("memory/kb/cloud-drives.json")
+DEFAULT_LOCAL_CLOUD_CONFIG = Path("memory/kb/documents/cloud/local-drives.json")
 DEFAULT_DB_PATH = Path("build/notes-index.sqlite")
 DEFAULT_BINARY_EXTENSIONS = (".pdf", ".odt", ".ods", ".odp", ".docx", ".xlsx", ".pptx", ".epub")
 ODF_EXTENSIONS = {".odt", ".ods", ".odp"}
@@ -403,6 +404,118 @@ def load_cloud_config(path: Path) -> dict:
     return data
 
 
+def load_local_cloud_config(path: Path) -> dict:
+    """Load per-machine Git-ignored cloud drive overrides (e.g. mount_path)."""
+    if not path.exists():
+        return {"schema_version": 1, "drives": {}}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or not isinstance(data.get("drives"), dict):
+        raise ValueError(f"Invalid local cloud config: {path}")
+    return data
+
+
+def load_merged_cloud_config(
+    repo_root: Path,
+    cloud_config: Path = DEFAULT_CLOUD_CONFIG,
+    local_cloud_config: Path = DEFAULT_LOCAL_CLOUD_CONFIG,
+) -> dict:
+    """Merge shared cloud-drives.json with local-only mount settings from local-drives.json."""
+    shared = load_cloud_config(repo_root / cloud_config)
+    local = load_local_cloud_config(repo_root / local_cloud_config)
+    local_drives = local.get("drives", {})
+    merged = []
+    for drive in shared["drives"]:
+        did = drive.get("drive_id", "")
+        override = local_drives.get(did, {})
+        combined = {**drive}
+        if isinstance(override, dict) and override.get("mount_path"):
+            combined["mount_path"] = override["mount_path"]
+        merged.append(combined)
+    return {"schema_version": shared.get("schema_version", 1), "drives": merged}
+
+
+def _portable_mount_path(mount_path: str) -> tuple[str, Path]:
+    expanded = Path(mount_path).expanduser().resolve()
+    home = Path.home().resolve()
+    portable = (
+        f"~/{expanded.relative_to(home).as_posix()}"
+        if expanded.is_relative_to(home)
+        else str(expanded)
+    )
+    return portable, expanded
+
+
+def _ensure_cloud_symlink(repo_root: Path, docs_dir: Path, drive_id: str, expanded_mount: Path) -> str | None:
+    if not expanded_mount.exists():
+        return None
+    cloud_dir = repo_root / docs_dir / "cloud"
+    cloud_dir.mkdir(parents=True, exist_ok=True)
+    link = cloud_dir / drive_id
+    if link.is_symlink() or link.exists():
+        if link.is_symlink() and link.resolve() != expanded_mount:
+            link.unlink()
+            link.symlink_to(expanded_mount)
+    else:
+        link.symlink_to(expanded_mount)
+    return str(link.relative_to(repo_root))
+
+
+def _discover_cloudstorage_mount(drive: dict) -> Path | None:
+    """Best-effort discovery under ~/Library/CloudStorage for shared Google Drive/OneDrive folders."""
+    cloud_storage = Path.home() / "Library" / "CloudStorage"
+    name = drive.get("name", "")
+    provider = drive.get("provider", "")
+    if not cloud_storage.is_dir() or not name:
+        return None
+    prefix = "GoogleDrive-" if provider == "gdrive" else "OneDrive-" if provider == "onedrive" else ""
+    candidates = []
+    for root in sorted(cloud_storage.iterdir()):
+        if not root.is_dir() or (prefix and not root.name.startswith(prefix)):
+            continue
+        for sub in (root / name, root / "My Drive" / name, root / "Shared drives" / name):
+            if sub.is_dir():
+                candidates.append(sub)
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def cloud_link(
+    repo_root: Path,
+    drive_id: str | None = None,
+    mount_path: str = "",
+    cloud_config: Path = DEFAULT_CLOUD_CONFIG,
+    local_cloud_config: Path = DEFAULT_LOCAL_CLOUD_CONFIG,
+    docs_dir: Path = DEFAULT_DOCS_DIR,
+    create_symlink: bool = True,
+) -> dict:
+    """Bind per-user mount_path in local-drives.json and symlink without modifying shared cloud-drives.json."""
+    repo_root = repo_root.resolve()
+    shared = load_cloud_config(repo_root / cloud_config)
+    targets = [d for d in shared["drives"] if drive_id is None or d["drive_id"] == drive_id]
+    if drive_id and not targets:
+        raise ValueError(f"Drive {drive_id!r} is not registered in {cloud_config}.")
+    if mount_path and len(targets) != 1:
+        raise ValueError("Specify --drive-id when passing --mount-path.")
+
+    local_path = repo_root / local_cloud_config
+    local_cfg = load_local_cloud_config(local_path)
+    linked = []
+    for drive in targets:
+        did = drive["drive_id"]
+        if mount_path:
+            portable, expanded = _portable_mount_path(mount_path)
+        else:
+            discovered = _discover_cloudstorage_mount(drive)
+            if discovered is None:
+                continue
+            portable, expanded = _portable_mount_path(str(discovered))
+        local_cfg["drives"][did] = {"mount_path": portable}
+        symlink = _ensure_cloud_symlink(repo_root, docs_dir, did, expanded) if create_symlink else None
+        linked.append({"drive_id": did, "mount_path": portable, "symlink": symlink})
+
+    atomic_write_text(local_path, json.dumps(local_cfg, indent=2, ensure_ascii=False) + "\n")
+    return {"local_config": str(local_cloud_config), "linked": linked}
+
+
 def cloud_add(
     repo_root: Path,
     drive_id: str,
@@ -412,10 +525,11 @@ def cloud_add(
     mount_path: str = "",
     mode: str = "cloud-only",
     cloud_config: Path = DEFAULT_CLOUD_CONFIG,
+    local_cloud_config: Path = DEFAULT_LOCAL_CLOUD_CONFIG,
     docs_dir: Path = DEFAULT_DOCS_DIR,
     create_symlink: bool = True,
 ) -> dict:
-    """Register a driveNNN cloud folder in cloud-drives.json and optionally symlink it."""
+    """Register shared drive metadata in cloud-drives.json and local mount_path in local-drives.json."""
     if not re.fullmatch(r"drive[0-9]{3,}", drive_id):
         raise ValueError("drive_id must match driveNNN (e.g. drive001).")
     if provider not in {"gdrive", "onedrive", "local"}:
@@ -424,33 +538,24 @@ def cloud_add(
         raise ValueError("mode must be cloud-only or local-mirror.")
 
     folder_id = ""
+    shared_url = ""
     if provider == "gdrive":
         if not url_or_id:
             raise ValueError("--url or folder ID is required for gdrive.")
         folder_id, _ = parse_drive_folder_url(url_or_id)
+        shared_url = f"https://drive.google.com/drive/folders/{folder_id}"
 
     repo_root = repo_root.resolve()
     config_path = repo_root / cloud_config
     cfg = load_cloud_config(config_path)
-
-    portable_mount = ""
-    expanded_mount: Path | None = None
-    if mount_path:
-        expanded_mount = Path(mount_path).expanduser().resolve()
-        home = Path.home().resolve()
-        portable_mount = (
-            f"~/{expanded_mount.relative_to(home).as_posix()}"
-            if expanded_mount.is_relative_to(home)
-            else str(expanded_mount)
-        )
 
     entry = {
         "drive_id": drive_id,
         "provider": provider,
         "name": name,
         "folder_id": folder_id,
+        "url": shared_url,
         "mode": mode,
-        "mount_path": portable_mount,
     }
     drives = [d for d in cfg["drives"] if d.get("drive_id") != drive_id]
     drives.append(entry)
@@ -458,20 +563,19 @@ def cloud_add(
     cfg["drives"] = drives
     atomic_write_text(config_path, json.dumps(cfg, indent=2, ensure_ascii=False) + "\n")
 
+    local_entry = None
     symlink_path = None
-    if create_symlink and expanded_mount is not None and expanded_mount.exists():
-        cloud_dir = repo_root / docs_dir / "cloud"
-        cloud_dir.mkdir(parents=True, exist_ok=True)
-        link = cloud_dir / drive_id
-        if link.is_symlink() or link.exists():
-            if link.is_symlink() and link.resolve() != expanded_mount:
-                link.unlink()
-                link.symlink_to(expanded_mount)
-        else:
-            link.symlink_to(expanded_mount)
-        symlink_path = str(link.relative_to(repo_root))
+    if mount_path:
+        link_res = cloud_link(
+            repo_root, drive_id=drive_id, mount_path=mount_path,
+            cloud_config=cloud_config, local_cloud_config=local_cloud_config,
+            docs_dir=docs_dir, create_symlink=create_symlink,
+        )
+        if link_res["linked"]:
+            local_entry = link_res["linked"][0]
+            symlink_path = local_entry["symlink"]
 
-    return {"entry": entry, "symlink": symlink_path}
+    return {"entry": entry, "local": local_entry, "symlink": symlink_path}
 
 
 def _gws_drive(args: list[str]) -> str:
@@ -632,6 +736,7 @@ def cloud_index(
     repo_root: Path,
     drive_id: str | None = None,
     cloud_config: Path = DEFAULT_CLOUD_CONFIG,
+    local_cloud_config: Path = DEFAULT_LOCAL_CLOUD_CONFIG,
     db_path: Path = DEFAULT_DB_PATH,
     max_items: int = 10000,
     max_depth: int = 12,
@@ -641,7 +746,7 @@ def cloud_index(
 ) -> dict:
     """Index one or all registered driveNNN sources into SQLite FTS5."""
     repo_root = repo_root.resolve()
-    cfg = load_cloud_config(repo_root / cloud_config)
+    cfg = load_merged_cloud_config(repo_root, cloud_config, local_cloud_config)
     targets = [d for d in cfg["drives"] if drive_id is None or d["drive_id"] == drive_id]
     if drive_id and not targets:
         raise ValueError(f"Drive {drive_id!r} is not registered in {cloud_config}.")
@@ -1195,10 +1300,15 @@ def search_local(
     return out
 
 
-def repo_status(repo_root: Path, db_path: Path = DEFAULT_DB_PATH, cloud_config: Path = DEFAULT_CLOUD_CONFIG) -> dict:
+def repo_status(
+    repo_root: Path,
+    db_path: Path = DEFAULT_DB_PATH,
+    cloud_config: Path = DEFAULT_CLOUD_CONFIG,
+    local_cloud_config: Path = DEFAULT_LOCAL_CLOUD_CONFIG,
+) -> dict:
     """Return index metadata, corpus counts, and registered cloud drives."""
     repo_root = repo_root.resolve()
-    cfg = load_cloud_config(repo_root / cloud_config)
+    cfg = load_merged_cloud_config(repo_root, cloud_config, local_cloud_config)
     target_db = repo_root / db_path
     if not target_db.is_file():
         return {"index_exists": False, "db": str(db_path), "registered_drives": cfg["drives"]}
@@ -1267,9 +1377,14 @@ def main(argv: list[str] | None = None) -> int:
     p_cadd.add_argument("--name", required=True, help="Human-readable folder label")
     p_cadd.add_argument("--provider", default="gdrive", choices=("gdrive", "onedrive", "local"))
     p_cadd.add_argument("--url", default="", help="Google Drive folder URL or folder ID")
-    p_cadd.add_argument("--mount-path", default="", help="Optional local CloudStorage mount path")
+    p_cadd.add_argument("--mount-path", default="", help="Optional local CloudStorage mount path (stored in local-drives.json)")
     p_cadd.add_argument("--mode", default="cloud-only", choices=("cloud-only", "local-mirror"))
     p_cadd.add_argument("--no-symlink", action="store_true")
+
+    p_clink = sub.add_parser("cloud-link", help="Bind local mount_path in Git-ignored local-drives.json and symlink driveNNN")
+    p_clink.add_argument("--drive-id", default=None, help="Drive ID like drive001 (omit to auto-discover all)")
+    p_clink.add_argument("--mount-path", default="", help="Local CloudStorage mount path (auto-discovered if omitted)")
+    p_clink.add_argument("--no-symlink", action="store_true")
 
     p_cidx = sub.add_parser("cloud-index", help="Index one or all registered cloud drives into SQLite")
     p_cidx.add_argument("--drive-id", default=None)
@@ -1307,6 +1422,11 @@ def main(argv: list[str] | None = None) -> int:
             result = cloud_add(
                 root, drive_id=args.drive_id, name=args.name, provider=args.provider,
                 url_or_id=args.url, mount_path=args.mount_path, mode=args.mode,
+                create_symlink=not args.no_symlink,
+            )
+        elif args.command == "cloud-link":
+            result = cloud_link(
+                root, drive_id=args.drive_id, mount_path=args.mount_path,
                 create_symlink=not args.no_symlink,
             )
         elif args.command == "cloud-index":
