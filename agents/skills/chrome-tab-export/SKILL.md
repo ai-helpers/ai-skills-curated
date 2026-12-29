@@ -91,7 +91,10 @@ Drive API exports of Google Workspace formats are limited to 10 MB; PDF download
 are limited to 50 MiB. A downloadable file is not necessarily suitable for
 storage in a given repository: follow the user's confidentiality requirements.
 
-Existing notes and attachments are never overwritten. Report the actual output
+Existing notes and attachments are never overwritten. Filenames include the
+detected author or organization (such as LinkedIn post author/handle, GitHub
+`owner/repo`, Substack/Medium author, or `arxiv`) whenever available, and
+`author` is recorded in front matter when detected. Report the actual output
 paths, including both files for a PDF; report incomplete or failed exports
 plainly. Do not claim publication merely because local export succeeded.
 

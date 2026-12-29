@@ -592,6 +592,61 @@ console.log(eval(capture));
             self.assertEqual(export.main(["https://example.com/?access_token=example"]), 1)
         fetch.assert_not_called()
 
+    def test_author_and_org_naming_for_linkedin_github_substack_and_medium(self):
+        # 1. LinkedIn post with DOM author + slug topic
+        li_page = {
+            "title": "Post | LinkedIn",
+            "url": "https://www.linkedin.com/posts/alexrashkov_ontosmith-an-ontology-first-knowledge-share-7542877281619451904-n-8W/",
+            "author": "Alex Rashkov",
+            "html": "<html><body><article><h2>Feed post</h2><p>OntoSmith builds governed graphs.</p></article></body></html>",
+        }
+        li_note = export.make_note(li_page, self.captured)
+        self.assertIn('author: "Alex Rashkov"', li_note)
+        li_slug = export.slugify(export.filename_title(li_note, li_page))
+        self.assertTrue(li_slug.startswith("post-linkedin-alex-rashkov-ontosmith"))
+
+        # 2. LinkedIn post without DOM author falls back to URL handle
+        li_handle_page = {
+            "title": "Post | LinkedIn",
+            "url": "https://www.linkedin.com/posts/alindnbrg_knowledgegraphs-openstreetmap-sparql-share-7542930242483609600-d_pP/",
+            "html": "<html><body><article><h2>Feed post</h2><p>OpenStreetMap can be queried as a knowledge graph.</p></article></body></html>",
+        }
+        li_h_note = export.make_note(li_handle_page, self.captured)
+        li_h_slug = export.slugify(export.filename_title(li_h_note, li_handle_page))
+        self.assertTrue(li_h_slug.startswith("post-linkedin-alindnbrg-knowledgegraphs-openstreetmap"))
+
+        # 3. GitHub repo keeps owner/repo even when H1 omits owner
+        gh_page = {
+            "title": "google/langextract: Python library",
+            "url": "https://github.com/google/langextract",
+            "html": "<html><body><article><h1>LangExtract</h1><p>Extract structured information from unstructured text using LLMs.</p></article></body></html>",
+        }
+        gh_note = export.make_note(gh_page, self.captured)
+        self.assertIn('author: "google"', gh_note)
+        gh_slug = export.slugify(export.filename_title(gh_note, gh_page))
+        self.assertTrue(gh_slug.startswith("google-langextract"))
+
+        # 4. Substack includes publication/author upfront
+        sub_page = {
+            "title": "Ontology vs Taxonomy vs Knowledge Graph",
+            "url": "https://chaiandai.substack.com/p/ontology-vs-taxonomy-vs-knowledge",
+            "html": "<html><body><article><h1>Ontology vs Taxonomy vs Knowledge Graph</h1><p>Plain-English guide to ontologies and semantic layers.</p></article></body></html>",
+        }
+        sub_note = export.make_note(sub_page, self.captured)
+        sub_slug = export.slugify(export.filename_title(sub_note, sub_page))
+        self.assertTrue(sub_slug.startswith("chaiandai-ontology-vs-taxonomy"))
+
+        # 5. Medium includes author upfront so long titles do not truncate author
+        med_page = {
+            "title": "DuckDB is threatening BigQuery, Snowflake, Databricks, and Redshift | by Vu Trinh | Medium",
+            "url": "https://medium.com/@vutrinh274/duckdb-is-threatening-bigquery-f3ed330342c3",
+            "author": "Vu Trinh",
+            "html": "<html><body><article><h1>DuckDB is threatening BigQuery, Snowflake, Databricks, and Redshift</h1><p>Deep dive into analytical query engines.</p></article></body></html>",
+        }
+        med_note = export.make_note(med_page, self.captured)
+        med_slug = export.slugify(export.filename_title(med_note, med_page))
+        self.assertTrue(med_slug.startswith("vu-trinh-duckdb-is-threatening"))
+
 
 if __name__ == "__main__":
     unittest.main()

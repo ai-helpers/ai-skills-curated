@@ -146,10 +146,34 @@ CAPTURE_JS = r'''(() => {
         }
         siteData = {type: "qlever-wikidata", name: active.name, query: active.content};
     }
+    let detectedAuthor = "";
+    if (typeof document.querySelector === "function") {
+        const metaAuthor = document.querySelector('meta[name="author"], meta[property="article:author"]');
+        if (metaAuthor && typeof metaAuthor.getAttribute === "function") {
+            detectedAuthor = (metaAuthor.getAttribute("content") || "").trim();
+        }
+        if (!detectedAuthor && location.hostname && location.hostname.endsWith("linkedin.com")) {
+            const actorSelectors = [
+                '.update-components-actor__title span[dir="ltr"] span[aria-hidden="true"]',
+                '.update-components-actor__title span[aria-hidden="true"]',
+                '.update-components-actor__name',
+                '.feed-shared-actor__name',
+                '.reader-author-info__author-name',
+            ];
+            for (const sel of actorSelectors) {
+                const el = document.querySelector(sel);
+                if (el && el.textContent && el.textContent.trim()) {
+                    detectedAuthor = el.textContent.trim().replace(/\s+/g, " ");
+                    break;
+                }
+            }
+        }
+    }
     return JSON.stringify({
         title: document.title,
         url: location.href,
         html: `<html>${headHTML}${bodyHTML}</html>`,
+        author: detectedAuthor,
         site_data: siteData
     });
 })()'''
@@ -303,24 +327,177 @@ def validate_url(url):
     return url
 
 
+GITHUB_RESERVED_OWNERS = {
+    "about", "apps", "collections", "enterprise", "events", "explore", "features",
+    "issues", "login", "marketplace", "notifications", "orgs", "pricing", "pulls",
+    "search", "settings", "signup", "sponsors", "topics", "trending", "users",
+}
+
+
+def _github_owner_repo(url):
+    parsed = urlsplit(url)
+    if (parsed.hostname or "").casefold() not in {"github.com", "www.github.com"}:
+        return None
+    parts = [unquote(part) for part in parsed.path.strip("/").split("/") if part]
+    if len(parts) >= 2 and parts[0].casefold() not in GITHUB_RESERVED_OWNERS:
+        return parts[0], parts[1]
+    return None
+
+
+def _clean_linkedin_handle(handle):
+    cleaned = re.sub(r"-[0-9a-f]{5,}$", "", handle.strip(), flags=re.I)
+    cleaned = re.sub(r"-[0-9]{2,}[a-z0-9]*$", "", cleaned, flags=re.I)
+    return cleaned.replace("_", "-").strip("-") or handle
+
+
+def _detect_author_or_org(page, metadata=None, content=""):
+    """Extract person or organization name/handle from DOM, metadata, or URL."""
+    site_data = page.get("site_data")
+    candidates = [
+        site_data.get("author") if isinstance(site_data, dict) else "",
+        page.get("author", ""),
+        (metadata.author or "") if metadata else "",
+    ]
+    for candidate in candidates:
+        if isinstance(candidate, str) and candidate.strip():
+            first = candidate.split(";")[0].strip()
+            if first and not first.startswith(("http://", "https://")) and len(first.split()) <= 6:
+                return first
+
+    parsed = urlsplit(page["url"])
+    host = (parsed.hostname or "").casefold()
+    path = parsed.path
+
+    gh = _github_owner_repo(page["url"])
+    if gh:
+        return gh[0]
+
+    # Parse "| by Author | Medium" from page title before URL handle fallbacks.
+    title_str = page.get("title", "")
+    m_by = re.search(r"\|\s*by\s+([^|]+?)\s*(?:\||$)", title_str, re.I)
+    if m_by and len(m_by.group(1).split()) <= 5:
+        return m_by.group(1).strip()
+
+    if host in {"linkedin.com", "www.linkedin.com"}:
+        m = re.match(r"^/posts/([^_/]+)_", path)
+        if m:
+            return _clean_linkedin_handle(m.group(1))
+
+    if host.endswith(".substack.com"):
+        sub = host.split(".")[0]
+        if sub and sub != "www":
+            return sub
+
+    if host == "medium.com" or host.endswith(".medium.com"):
+        if host != "medium.com":
+            sub = host.split(".")[0]
+            if sub and sub != "www":
+                return sub
+        m_med = re.match(r"^/@([^/]+)", path)
+        if m_med:
+            return m_med.group(1).lstrip("@").replace("_", "-")
+
+    if host in {"patreon.com", "www.patreon.com"}:
+        parts = [p for p in path.strip("/").split("/") if p]
+        if parts and parts[0] not in {"posts", "join", "login"}:
+            return parts[0]
+
+    if host in {"arxiv.org", "www.arxiv.org", "export.arxiv.org"}:
+        return "arXiv"
+
+    return ""
+
+
+def _linkedin_topic_summary(url, content):
+    parsed = urlsplit(url)
+    m = re.match(r"^/posts/[^_]+_(.+?)-(?:share|activity)-[0-9]+", parsed.path)
+    if m:
+        raw_words = [w for w in m.group(1).split("-") if w]
+        if raw_words:
+            return " ".join(raw_words[:6])
+    for line in content.splitlines():
+        cleaned = line.strip()
+        if not cleaned or cleaned.startswith("#"):
+            if cleaned.startswith("## Feed post"):
+                continue
+            if cleaned.startswith("#") and not cleaned.startswith("# "):
+                continue
+        if "reposted this" in cleaned or cleaned.startswith(("http://", "https://", "![", "[GitHub")):
+            continue
+        cleaned = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", cleaned)
+        cleaned = re.sub(r"[*_`#]", "", cleaned).strip()
+        words = re.findall(r"[A-Za-z0-9][A-Za-z0-9.+_-]*", cleaned)
+        if len(words) >= 2:
+            return " ".join(words[:7])
+    return ""
+
+
 def filename_title(note, page):
-    content = note.split("---\n", 2)[-1]
+    parts = note.split("---\n", 2)
+    frontmatter_block = parts[1] if len(parts) >= 3 else ""
+    content = parts[-1]
+    author = ""
+    for line in frontmatter_block.splitlines():
+        if line.startswith("author: "):
+            try:
+                author = json.loads(line.split(": ", 1)[1])
+            except ValueError:
+                pass
+            break
+    if not author:
+        author = _detect_author_or_org(page, content=content)
+
+    parsed = urlsplit(page["url"])
+    host = (parsed.hostname or "").casefold()
+
+    # LinkedIn feed/post pages have generic "Post | LinkedIn" titles.
+    if host in {"linkedin.com", "www.linkedin.com"} and (
+        parsed.path.startswith(("/posts/", "/feed/update/"))
+        or page.get("title", "").strip().casefold() == "post | linkedin"
+    ):
+        topic_summary = _linkedin_topic_summary(page["url"], content)
+        tokens = ["post-linkedin"]
+        if author:
+            tokens.append(author)
+        if topic_summary:
+            tokens.append(topic_summary)
+        return " ".join(tokens)
+
     match = re.search(r"^#\s+(.+?)\s*#*\s*$", content, re.MULTILINE)
+    base = ""
     if match:
         heading = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", match.group(1))
         heading = re.sub(r"[*_`]", "", heading).strip()
         if heading:
-            return heading
+            base = heading
+
     title = page["title"].strip()
-    hostname = urlsplit(page["url"]).hostname or ""
-    labels = hostname.casefold().split(".")
-    site = labels[1] if len(labels) > 1 and labels[0] == "www" else labels[0]
-    if title.casefold() in {hostname.casefold(), site, "untitled"}:
-        path = unquote(urlsplit(page["url"]).path).rstrip("/").rsplit("/", 1)[-1]
-        path = re.sub(r"-[a-fA-F0-9]{10,}$", "", path)
-        if path:
-            return path
-    return title
+    if not base:
+        labels = host.split(".")
+        site = labels[1] if len(labels) > 1 and labels[0] == "www" else labels[0]
+        if title.casefold() in {host, site, "untitled"}:
+            path = unquote(parsed.path).rstrip("/").rsplit("/", 1)[-1]
+            path = re.sub(r"-[a-fA-F0-9]{10,}$", "", path)
+            base = path or title
+        else:
+            base = title
+
+    gh = _github_owner_repo(page["url"])
+    if gh:
+        owner, repo = gh
+        prefix_slug = slugify(f"{owner}-{repo}")
+        base_slug = slugify(base)
+        if not base_slug.startswith(prefix_slug):
+            return f"{owner}/{repo} {base}"
+        return base
+
+    if author and len(author.split()) <= 5:
+        author_slug = slugify(author)
+        base_slug = slugify(base)
+        if author_slug and author_slug not in base_slug[:60]:
+            return f"{author} - {base}"
+
+    return base
 
 
 class NoMarkdownRedirects(HTTPRedirectHandler):
@@ -538,6 +715,7 @@ def make_note(page, captured, topic="", tags="", source_url="", queue_id="", sep
     detected_tags = (metadata.tags or []) if metadata else []
     tag_list = [tag.strip() for tag in tags.split(",") if tag.strip()] if tags else detected_tags
     chosen_topic = topic.strip() or (categories[0] if categories else "") or urlparse(page["url"]).hostname
+    author = _detect_author_or_org(page, metadata=metadata, content=content)
     # JSON values are valid YAML and safely quote titles, URLs, and tags.
     fields = {
         "title": page["title"],
@@ -546,6 +724,8 @@ def make_note(page, captured, topic="", tags="", source_url="", queue_id="", sep
         "tags": tag_list,
         "captured": captured.isoformat(timespec="seconds"),
     }
+    if author:
+        fields["author"] = author
     if source_url and source_url != page["url"]:
         fields["requested_url"] = source_url
     if queue_id:
@@ -725,7 +905,8 @@ def export_pdf(page, captured, root=Path("memory/kb/notes"), topic="", tags="", 
     downloaded = {**page, "url": final_url, "title": title, "content_type": "application/pdf"}
     separated_docs = resolve_docs_dir(root, docs_root) is not None
     note = make_note(downloaded, captured, topic, tags, source_url or url, queue_id, separated_docs=separated_docs)
-    return write_note(note, title, captured, root, pdf=pdf, docs_root=docs_root)
+    note_title = filename_title(note, downloaded)
+    return write_note(note, note_title, captured, root, pdf=pdf, docs_root=docs_root)
 
 
 def main(argv=None):
@@ -762,7 +943,7 @@ def main(argv=None):
             path = export_pdf(page, captured, args.notes_dir, topic=args.topic, tags=args.tags, source_url=args.url, queue_id=args.queue_id, docs_root=args.docs_dir)
         else:
             note = make_note(page, captured, args.topic, args.tags, source_url=args.url, queue_id=args.queue_id)
-            title = filename_title(note, page) if args.open else page["title"]
+            title = filename_title(note, page)
             path = write_note(note, title, captured, args.notes_dir)
     except (ValueError, RuntimeError, OSError, ParserError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
