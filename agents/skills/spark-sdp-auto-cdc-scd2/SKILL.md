@@ -127,6 +127,7 @@ ERP general ledgers exhibit patterns that break naive CDC pipelines. Standard pu
    `date_add(make_date(1900 + floor(gldgj / 1000), 1, 1), cast(gldgj % 1000 as int) - 1)`.
 4. **Coalescing Technical Re-emissions:** Upstream exports frequently re-emit unchanged rows across later dates/files. Excluding non-functional extract metadata (`export_date`, `csv_filename`, `csv_row_num`, `extract_year`, `extract_month`, `extract_day`) from history tracking ensures only real functional changes (e.g., `glaa` amounts or `glre = 'V'` reversals) open a new `__START_AT`/`__END_AT` interval.
 5. **Intra-Batch Duplicates:** Always deduplicate duplicate identical keys within a micro-batch deterministically (`Window.partitionBy(*keys).orderBy(...)`) before merging.
+6. **Terminology Note ("SCD2" on a Fact Table):** While classical Kimball SCD Type 2 applies to **dimension** entities and `F0911` is logically an accounting **fact** table (ledger transaction lines), Lakehouse and Spark `AUTO CDC` (`STORED AS SCD TYPE 2`) use **SCD2** as the standard shorthand for **keyed valid-time row versioning** (`__START_AT`, `__END_AT`). Because ERP systems mutate existing ledger lines under the same 8-field key rather than solely appending new keys, Type-2 valid-time intervals cleanly capture functional history (equivalent in strict dimensional modeling to a **Type-2 versioned / effective-dated fact history** table).
 
 ---
 
