@@ -27,6 +27,8 @@ class NotesRepoTests(unittest.TestCase):
         self.assertTrue((self.root / "build").is_dir())
         self.assertTrue((self.root / "Makefile").is_file())
         self.assertTrue((self.root / "AGENTS.md").is_file())
+        self.assertTrue((self.root / "pyproject.toml").is_file())
+        self.assertIn(self.root.name, (self.root / "pyproject.toml").read_text())
         gitignore = (self.root / ".gitignore").read_text()
         self.assertIn("/memory/kb/documents/", gitignore)
         self.assertIn("/build/", gitignore)

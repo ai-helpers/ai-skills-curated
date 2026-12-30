@@ -199,14 +199,17 @@ def init_repo(
         mapping = {
             "Makefile.template": repo_root / "Makefile",
             "AGENTS.md.template": repo_root / "AGENTS.md",
+            "pyproject.toml.template": repo_root / "pyproject.toml",
             "local-skill-notes-repo.md": repo_root / ".agents" / "skills" / "notes-repo" / "SKILL.md",
             "local-skill-chrome-tab-export.md": repo_root / ".agents" / "skills" / "chrome-tab-export" / "SKILL.md",
             "local-skill-notes-queue.md": repo_root / ".agents" / "skills" / "notes-queue" / "SKILL.md",
         }
+        repo_slug = re.sub(r"[^a-zA-Z0-9._-]+", "-", repo_root.name).strip("-") or "notes-repo"
         for src_name, dest in mapping.items():
             src = assets_dir / src_name
             if src.is_file() and (force or not dest.exists()):
-                atomic_write_text(dest, src.read_text(encoding="utf-8"))
+                rendered = src.read_text(encoding="utf-8").replace("__REPO_NAME__", repo_slug)
+                atomic_write_text(dest, rendered)
                 written_templates.append(str(dest.relative_to(repo_root)))
 
     return {
