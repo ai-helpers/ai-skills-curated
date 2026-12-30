@@ -166,6 +166,8 @@ class NotesRepoTests(unittest.TestCase):
         def fake_gws(args):
             op = args[0]
             params = json.loads(args[args.index("--params") + 1])
+            if op == "get":
+                return json.dumps({"id": params["fileId"], "name": "Development"})
             if op == "list":
                 q = params["q"]
                 fid = q.split("'")[1]

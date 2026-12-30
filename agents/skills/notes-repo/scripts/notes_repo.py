@@ -757,6 +757,11 @@ def _walk_gdrive_folder(
     batch_size: int = 25,
 ) -> list[dict]:
     """Recursively list files inside a Google Drive folder via batched gws calls without downloading binaries."""
+    # Verify root folder visibility first; Drive files.list returns empty [] instead of 404 for inaccessible folders.
+    _gws_drive([
+        "get", "--params",
+        json.dumps({"fileId": root_folder_id, "supportsAllDrives": True, "fields": "id,name"}),
+    ])
     items: list[dict] = []
     # Map folder_id -> (relative_prefix, depth)
     queue: list[tuple[str, str, int]] = [(root_folder_id, "", 0)]
@@ -850,12 +855,36 @@ def _is_dataless_cloud_file(path: Path) -> bool:
     return bool(flags & 0x40000000)
 
 
-def _walk_local_mount(mount_root: Path, max_items: int = 10000, read_cloud_files: bool = False) -> list[dict]:
+def _walk_local_mount(
+    mount_root: Path,
+    max_items: int = 10000,
+    max_depth: int = 12,
+    read_cloud_files: bool = False,
+) -> list[dict]:
     """Walk a mounted cloud folder (OneDrive / Drive) safely without hydrating dataless placeholders."""
     items: list[dict] = []
     for dirpath, dirnames, filenames in os.walk(mount_root):
-        dirnames[:] = [d for d in sorted(dirnames) if not d.startswith(".")]
         current = Path(dirpath)
+        rel_dir = current.relative_to(mount_root)
+        depth = 0 if rel_dir == Path(".") else len(rel_dir.parts)
+        if depth >= max_depth:
+            dirnames[:] = []
+        else:
+            dirnames[:] = [d for d in sorted(dirnames) if not d.startswith(".")]
+        for d in dirnames:
+            d_rel = (rel_dir / d).as_posix() if rel_dir != Path(".") else d
+            items.append({
+                "file_id": d_rel,
+                "path": d_rel,
+                "name": d,
+                "mime_type": "inode/directory",
+                "size_bytes": 0,
+                "modified_time": "",
+                "web_view_link": "",
+                "text": "",
+            })
+            if len(items) >= max_items:
+                return items
         for filename in sorted(filenames):
             if filename.startswith("."):
                 continue
@@ -918,16 +947,32 @@ def cloud_index(
             provider = drive["provider"]
             mount = Path(drive["mount_path"]).expanduser() if drive.get("mount_path") else None
             if provider == "gdrive" and not (prefer_mount and mount is not None and mount.is_dir()):
-                items = _walk_gdrive_folder(
-                    drive["folder_id"],
-                    max_items=max_items,
-                    max_depth=max_depth,
-                    extract_google_docs=extract_google_docs,
-                )
+                try:
+                    items = _walk_gdrive_folder(
+                        drive["folder_id"],
+                        max_items=max_items,
+                        max_depth=max_depth,
+                        extract_google_docs=extract_google_docs,
+                    )
+                except RuntimeError as exc:
+                    if mount is not None and mount.is_dir():
+                        print(
+                            f"Note: gws cannot access {did} ({exc}); indexing local mount {mount}.",
+                            file=sys.stderr,
+                        )
+                        items = _walk_local_mount(
+                            mount, max_items=max_items, max_depth=max_depth,
+                            read_cloud_files=read_cloud_files,
+                        )
+                    else:
+                        raise
             else:
                 if mount is None or not mount.is_dir():
                     raise RuntimeError(f"Mount path missing for {did}: {mount}")
-                items = _walk_local_mount(mount, max_items=max_items, read_cloud_files=read_cloud_files)
+                items = _walk_local_mount(
+                    mount, max_items=max_items, max_depth=max_depth,
+                    read_cloud_files=read_cloud_files,
+                )
 
             now = datetime.now(timezone.utc).isoformat(timespec="seconds")
             db.execute("DELETE FROM cloud_docs WHERE drive_id = ?", (did,))
@@ -944,7 +989,6 @@ def cloud_index(
                     for item in items
                 ],
             )
-            db.execute("INSERT INTO cloud_docs_fts(cloud_docs_fts) VALUES('rebuild')")
             db.execute(
                 """INSERT INTO cloud_drives(drive_id, provider, name, folder_id, mode, mount_path, indexed_at, item_count)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -958,6 +1002,8 @@ def cloud_index(
                 ),
             )
             results.append({"drive_id": did, "indexed_items": len(items), "indexed_at": now})
+        if results:
+            db.execute("INSERT INTO cloud_docs_fts(cloud_docs_fts) VALUES('rebuild')")
         db.commit()
     return {"db": str(db_path), "drives": results}
 
