@@ -8,6 +8,7 @@
 """Manage a Markdown-first notes repository: init, doc migration, cloud drives, indexing, and search."""
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -29,8 +30,11 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 
 DEFAULT_NOTES_DIR = Path("memory/kb/notes")
 DEFAULT_DOCS_DIR = Path("memory/kb/documents")
+DEFAULT_REPOS_DIR = Path("memory/kb/repos")
 DEFAULT_CLOUD_CONFIG = Path("memory/kb/cloud-drives.json")
 DEFAULT_LOCAL_CLOUD_CONFIG = Path("memory/kb/documents/cloud/local-drives.json")
+DEFAULT_REPOS_CONFIG = Path("memory/kb/repos.json")
+DEFAULT_LOCAL_REPOS_CONFIG = Path("memory/kb/repos/local-repos.json")
 DEFAULT_DB_PATH = Path("build/notes-index.sqlite")
 DEFAULT_BINARY_EXTENSIONS = (".pdf", ".odt", ".ods", ".odp", ".docx", ".xlsx", ".pptx", ".epub")
 ODF_EXTENSIONS = {".odt", ".ods", ".odp"}
@@ -45,6 +49,7 @@ GITIGNORE_ENTRIES = (
     ".venv/",
     "/build/",
     "/memory/kb/documents/",
+    "/memory/kb/repos/",
     "/memory/kb/notes/evernote/html/",
 )
 
@@ -174,6 +179,7 @@ def init_repo(
         notes_dir / "processed",
         docs_dir / "local",
         docs_dir / "cloud",
+        DEFAULT_REPOS_DIR,
         Path("build"),
     ):
         target = repo_root / rel
@@ -576,6 +582,154 @@ def cloud_add(
             symlink_path = local_entry["symlink"]
 
     return {"entry": entry, "local": local_entry, "symlink": symlink_path}
+
+
+def _load_repos_registry(path: Path) -> dict:
+    if not path.exists():
+        return {"schema_version": 1, "repos": []}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or not isinstance(data.get("repos"), list):
+        raise ValueError(f"Invalid repos config: {path}")
+    return data
+
+
+def _load_local_repos_config(path: Path) -> dict:
+    if not path.exists():
+        return {"schema_version": 1, "repos": {}}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or not isinstance(data.get("repos"), dict):
+        raise ValueError(f"Invalid local repos config: {path}")
+    return data
+
+
+def _ensure_repo_symlink(repo_root: Path, repos_dir: Path, repo_id: str, expanded_path: Path) -> str | None:
+    if not expanded_path.is_dir():
+        return None
+    target_dir = repo_root / repos_dir
+    target_dir.mkdir(parents=True, exist_ok=True)
+    link = target_dir / repo_id
+    if link.is_symlink() or link.exists():
+        if link.is_symlink() and link.resolve() != expanded_path:
+            link.unlink()
+            link.symlink_to(expanded_path)
+    else:
+        link.symlink_to(expanded_path)
+    return str(link.relative_to(repo_root))
+
+
+def load_merged_repos_config(
+    repo_root: Path,
+    repos_config: Path = DEFAULT_REPOS_CONFIG,
+    local_repos_config: Path = DEFAULT_LOCAL_REPOS_CONFIG,
+    repos_dir: Path = DEFAULT_REPOS_DIR,
+) -> list[dict]:
+    """Merge shared repos.json, local-repos.json, and any direct memory/kb/repos/repoNNN symlinks."""
+    shared = _load_repos_registry(repo_root / repos_config)
+    local = _load_local_repos_config(repo_root / local_repos_config).get("repos", {})
+    by_id: dict[str, dict] = {}
+    for entry in shared["repos"]:
+        rid = entry.get("repo_id", "")
+        if not rid:
+            continue
+        combined = {**entry}
+        override = local.get(rid, {})
+        if isinstance(override, dict) and override.get("local_path"):
+            combined["local_path"] = override["local_path"]
+        link = repo_root / repos_dir / rid
+        if link.is_dir():
+            combined["symlink"] = str(repos_dir / rid)
+            combined.setdefault("local_path", str(link.resolve()))
+        by_id[rid] = combined
+
+    dir_root = repo_root / repos_dir
+    if dir_root.is_dir():
+        for child in sorted(dir_root.iterdir()):
+            if re.fullmatch(r"repo[0-9]{3,}", child.name) and child.is_dir() and child.name not in by_id:
+                by_id[child.name] = {
+                    "repo_id": child.name,
+                    "name": child.resolve().name,
+                    "url": "",
+                    "local_path": str(child.resolve()),
+                    "symlink": str(repos_dir / child.name),
+                }
+    return [by_id[k] for k in sorted(by_id)]
+
+
+def repo_link(
+    repo_root: Path,
+    repo_id: str | None = None,
+    local_path: str = "",
+    repos_config: Path = DEFAULT_REPOS_CONFIG,
+    local_repos_config: Path = DEFAULT_LOCAL_REPOS_CONFIG,
+    repos_dir: Path = DEFAULT_REPOS_DIR,
+) -> dict:
+    """Bind per-machine local_path in Git-ignored local-repos.json and symlink memory/kb/repos/repoNNN."""
+    repo_root = repo_root.resolve()
+    shared = _load_repos_registry(repo_root / repos_config)
+    targets = [r for r in shared["repos"] if repo_id is None or r["repo_id"] == repo_id]
+    if repo_id and not targets:
+        if local_path:
+            targets = [{"repo_id": repo_id, "name": Path(local_path).expanduser().name}]
+        else:
+            raise ValueError(f"Repo {repo_id!r} is not registered in {repos_config}.")
+    if local_path and len(targets) != 1:
+        raise ValueError("Specify --repo-id when passing --local-path.")
+
+    local_cfg_path = repo_root / local_repos_config
+    local_cfg = _load_local_repos_config(local_cfg_path)
+    linked = []
+    for entry in targets:
+        rid = entry["repo_id"]
+        if local_path:
+            portable, expanded = _portable_mount_path(local_path)
+        else:
+            candidate = repo_root.parent / entry.get("name", "")
+            if not candidate.is_dir():
+                continue
+            portable, expanded = _portable_mount_path(str(candidate))
+        local_cfg["repos"][rid] = {"local_path": portable}
+        symlink = _ensure_repo_symlink(repo_root, repos_dir, rid, expanded)
+        linked.append({"repo_id": rid, "local_path": portable, "symlink": symlink})
+
+    atomic_write_text(local_cfg_path, json.dumps(local_cfg, indent=2, ensure_ascii=False) + "\n")
+    return {"local_config": str(local_repos_config), "linked": linked}
+
+
+def repo_add(
+    repo_root: Path,
+    repo_id: str,
+    name: str,
+    url: str = "",
+    local_path: str = "",
+    repos_config: Path = DEFAULT_REPOS_CONFIG,
+    local_repos_config: Path = DEFAULT_LOCAL_REPOS_CONFIG,
+    repos_dir: Path = DEFAULT_REPOS_DIR,
+) -> dict:
+    """Register shared repo metadata in repos.json and local symlink/path in local-repos.json."""
+    if not re.fullmatch(r"repo[0-9]{3,}", repo_id):
+        raise ValueError("repo_id must match repoNNN (e.g. repo001).")
+    repo_root = repo_root.resolve()
+    cfg_path = repo_root / repos_config
+    cfg = _load_repos_registry(cfg_path)
+    entry = {"repo_id": repo_id, "name": name, "url": url}
+    repos = [r for r in cfg["repos"] if r.get("repo_id") != repo_id]
+    repos.append(entry)
+    repos.sort(key=lambda r: r["repo_id"])
+    cfg["repos"] = repos
+    atomic_write_text(cfg_path, json.dumps(cfg, indent=2, ensure_ascii=False) + "\n")
+
+    linked = None
+    symlink = None
+    if local_path:
+        res = repo_link(
+            repo_root, repo_id=repo_id, local_path=local_path,
+            repos_config=repos_config, local_repos_config=local_repos_config,
+            repos_dir=repos_dir,
+        )
+        if res["linked"]:
+            linked = res["linked"][0]
+            symlink = linked["symlink"]
+    return {"entry": entry, "local": linked, "symlink": symlink}
 
 
 def _gws_drive(args: list[str]) -> str:
@@ -1300,18 +1454,70 @@ def search_local(
     return out
 
 
+def search_linked_repo(
+    repo_root: Path,
+    repo_id: str,
+    query: str,
+    limit: int = 10,
+) -> dict:
+    """Search a linked sibling notes repository's build/notes-index.sqlite read-only."""
+    repos = {r["repo_id"]: r for r in load_merged_repos_config(repo_root)}
+    entry = repos.get(repo_id)
+    if entry is None:
+        raise ValueError(f"Linked repo {repo_id!r} is not configured or symlinked under {DEFAULT_REPOS_DIR}.")
+
+    symlink_dir = repo_root / DEFAULT_REPOS_DIR / repo_id
+    target_dir = symlink_dir.resolve() if symlink_dir.is_dir() else (
+        Path(entry["local_path"]).expanduser().resolve() if entry.get("local_path") else None
+    )
+    if target_dir is None or not target_dir.is_dir():
+        raise FileNotFoundError(f"Linked repo directory not found for {repo_id}; run repo-link.")
+    db_file = target_dir / DEFAULT_DB_PATH
+    if not db_file.is_file():
+        raise FileNotFoundError(
+            f"Index database missing in linked repo {repo_id} ({db_file}); run 'notes_repo.py index' there first."
+        )
+    uri = f"file:{urllib.parse.quote(str(db_file), safe='/')}?mode=ro"
+    with contextlib.closing(sqlite3.connect(uri, uri=True)) as remote_db:
+        res = search_local(remote_db, query, include_notes=True, include_docs=True, limit=limit)
+    return {
+        "repo_id": repo_id,
+        "name": entry.get("name", target_dir.name),
+        "url": entry.get("url", ""),
+        **res,
+    }
+
+
 def repo_status(
     repo_root: Path,
     db_path: Path = DEFAULT_DB_PATH,
     cloud_config: Path = DEFAULT_CLOUD_CONFIG,
     local_cloud_config: Path = DEFAULT_LOCAL_CLOUD_CONFIG,
 ) -> dict:
-    """Return index metadata, corpus counts, and registered cloud drives."""
+    """Return index metadata, corpus counts, registered cloud drives, and linked repos."""
     repo_root = repo_root.resolve()
     cfg = load_merged_cloud_config(repo_root, cloud_config, local_cloud_config)
+    linked_repos = []
+    for r in load_merged_repos_config(repo_root):
+        info = {**r, "index_exists": False}
+        symlink_dir = repo_root / DEFAULT_REPOS_DIR / r["repo_id"]
+        target_dir = symlink_dir.resolve() if symlink_dir.is_dir() else (
+            Path(r["local_path"]).expanduser().resolve() if r.get("local_path") else None
+        )
+        if target_dir is not None and (target_dir / DEFAULT_DB_PATH).is_file():
+            info["index_exists"] = True
+            uri = f"file:{urllib.parse.quote(str(target_dir / DEFAULT_DB_PATH), safe='/')}?mode=ro"
+            with contextlib.closing(sqlite3.connect(uri, uri=True)) as rdb:
+                info["notes"] = rdb.execute("SELECT count(*) FROM notes").fetchone()[0]
+                info["local_docs"] = rdb.execute("SELECT count(*) FROM local_docs").fetchone()[0]
+        linked_repos.append(info)
+
     target_db = repo_root / db_path
     if not target_db.is_file():
-        return {"index_exists": False, "db": str(db_path), "registered_drives": cfg["drives"]}
+        return {
+            "index_exists": False, "db": str(db_path),
+            "registered_drives": cfg["drives"], "linked_repos": linked_repos,
+        }
     with sqlite3.connect(target_db) as db:
         _ensure_schema(db)
         meta = dict(db.execute("SELECT key, value FROM metadata").fetchall())
@@ -1334,19 +1540,23 @@ def repo_status(
         "local_docs": doc_count,
         "indexed_drives": drives,
         "registered_drives": cfg["drives"],
+        "linked_repos": linked_repos,
     }
 
 
-def _extract_dynamic_drive_flags(argv: list[str]) -> tuple[list[str], list[str]]:
-    """Extract --driveNNN flags (e.g. --drive001) so search: --drive001 <query> works naturally."""
+def _extract_dynamic_flags(argv: list[str]) -> tuple[list[str], list[str], list[str]]:
+    """Extract --driveNNN and --repoNNN flags so search: --drive001 / --repo001 work naturally."""
     drives = []
+    repos = []
     remaining = []
     for token in argv:
         if re.fullmatch(r"--drive[0-9]{3,}", token):
             drives.append(token[2:])
+        elif re.fullmatch(r"--repo[0-9]{3,}", token):
+            repos.append(token[2:])
         else:
             remaining.append(token)
-    return drives, remaining
+    return drives, repos, remaining
 
 
 def bounded_limit(value: str) -> int:
@@ -1358,7 +1568,7 @@ def bounded_limit(value: str) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     raw_argv = list(sys.argv[1:] if argv is None else argv)
-    dynamic_drives, cleaned_argv = _extract_dynamic_drive_flags(raw_argv)
+    dynamic_drives, dynamic_repos, cleaned_argv = _extract_dynamic_flags(raw_argv)
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo-root", type=Path, default=Path("."), help="Notes repository root")
@@ -1386,6 +1596,16 @@ def main(argv: list[str] | None = None) -> int:
     p_clink.add_argument("--mount-path", default="", help="Local CloudStorage mount path (auto-discovered if omitted)")
     p_clink.add_argument("--no-symlink", action="store_true")
 
+    p_radd = sub.add_parser("repo-add", help="Register a linked sibling notes repository (repoNNN)")
+    p_radd.add_argument("--repo-id", required=True, help="Identifier like repo001")
+    p_radd.add_argument("--name", required=True, help="Human-readable repository name")
+    p_radd.add_argument("--url", default="", help="Shared Git repository URL")
+    p_radd.add_argument("--local-path", default="", help="Local clone path (stored in local-repos.json and symlinked)")
+
+    p_rlink = sub.add_parser("repo-link", help="Bind local_path in Git-ignored local-repos.json and symlink repoNNN")
+    p_rlink.add_argument("--repo-id", default=None, help="Repo ID like repo001 (omit to auto-discover sibling dirs)")
+    p_rlink.add_argument("--local-path", default="", help="Local clone path")
+
     p_cidx = sub.add_parser("cloud-index", help="Index one or all registered cloud drives into SQLite")
     p_cidx.add_argument("--drive-id", default=None)
     p_cidx.add_argument("--max-items", type=int, default=10000)
@@ -1399,12 +1619,13 @@ def main(argv: list[str] | None = None) -> int:
 
     p_status = sub.add_parser("status", help="Show index and cloud drive status")
 
-    p_search = sub.add_parser("search", help="Search local notes, local docs, cloud drives, Wikidata (--wd), or OSM (--osm)")
+    p_search = sub.add_parser("search", help="Search local notes, local docs, cloud drives, linked repos, Wikidata (--wd), or OSM (--osm)")
     p_search.add_argument("query", nargs="+", help="Search terms or SPARQL query")
     p_search.add_argument("--notes", action="store_true", help="Include local Markdown notes")
     p_search.add_argument("--docs", action="store_true", help="Include local binary documents")
     p_search.add_argument("--drive", action="append", default=[], help="Include cloud drive ID (e.g. drive001)")
-    p_search.add_argument("--all", action="store_true", help="Search local notes, local docs, and all indexed cloud drives")
+    p_search.add_argument("--repo", action="append", default=[], help="Include linked repo ID (e.g. repo001)")
+    p_search.add_argument("--all", action="store_true", help="Search local notes, local docs, all cloud drives, and all linked repos")
     p_search.add_argument("--wd", action="store_true", help="Query QLever Wikidata")
     p_search.add_argument("--osm", action="store_true", help="Query QLever OpenStreetMap")
     p_search.add_argument("--sparql", action="store_true", help="Treat --wd/--osm query as raw SPARQL")
@@ -1429,6 +1650,13 @@ def main(argv: list[str] | None = None) -> int:
                 root, drive_id=args.drive_id, mount_path=args.mount_path,
                 create_symlink=not args.no_symlink,
             )
+        elif args.command == "repo-add":
+            result = repo_add(
+                root, repo_id=args.repo_id, name=args.name,
+                url=args.url, local_path=args.local_path,
+            )
+        elif args.command == "repo-link":
+            result = repo_link(root, repo_id=args.repo_id, local_path=args.local_path)
         elif args.command == "cloud-index":
             result = cloud_index(
                 root, drive_id=args.drive_id, max_items=args.max_items,
@@ -1442,10 +1670,15 @@ def main(argv: list[str] | None = None) -> int:
         else:
             query_text = " ".join(args.query).strip()
             selected_drives = list(dict.fromkeys([*dynamic_drives, *args.drive]))
+            selected_repos = list(dict.fromkeys([*dynamic_repos, *args.repo]))
             explicit_local = args.notes or args.docs or bool(selected_drives) or args.all
             external = args.wd or args.osm
             result = {"query": query_text}
-            if not external or explicit_local:
+            if args.all:
+                selected_repos = list(dict.fromkeys([
+                    *selected_repos, *(r["repo_id"] for r in load_merged_repos_config(root)),
+                ]))
+            if (not external and not selected_repos) or explicit_local:
                 db_file = root / DEFAULT_DB_PATH
                 if not db_file.is_file():
                     raise FileNotFoundError(
@@ -1466,6 +1699,11 @@ def main(argv: list[str] | None = None) -> int:
                         db, query_text, include_notes=inc_notes, include_docs=inc_docs,
                         drive_ids=selected_drives, limit=args.limit,
                     )
+            if selected_repos:
+                result["repos"] = {
+                    rid: search_linked_repo(root, rid, query_text, limit=args.limit)
+                    for rid in selected_repos
+                }
             if args.wd:
                 result["wikidata"] = search_qlever_wikidata(query_text, limit=args.limit, force_sparql=args.sparql)
             if args.osm:

@@ -22,11 +22,15 @@ migrate, index, and search a Markdown-first note repository.
   memory/
     kb/
       cloud-drives.json          # Shared, non-secret registry (drive_id, folder_id, url, mode)
+      repos.json                 # Shared registry of linked sibling notes repos (repo_id, name, url)
       notes/                     # Git-tracked Markdown notes & queue state
         YYYY/YYYY-MM/YYYY-MM-DD/
           HH-MM-SS-<slug>.md
         incoming/
         processed/
+      repos/                     # Git-ignored symlinks to linked sibling notes repos
+        local-repos.json         # Per-user local clone path overrides
+        repo001 -> ...           # Symlink to sibling notes repo clone
       documents/                 # Git-ignored binary & cloud documents
         local/                   # Newly captured & migrated PDF / ODF files
           YYYY/YYYY-MM/YYYY-MM-DD/
@@ -129,7 +133,8 @@ prompt shortcut for `notes_repo.py search` (or `make search QUERY="..."`):
 | `search: --notes <query>` | Local Markdown notes only |
 | `search: --docs <query>` | Local binary documents only (`memory/kb/documents/local/`) |
 | `search: --drive001 <query>` | Indexed cloud corpus `drive001` (supports any `--driveNNN`) |
-| `search: --all <query>` | Local notes + local documents + all indexed cloud drives |
+| `search: --repo001 <query>` | Linked sibling notes repository `repo001` (supports any `--repoNNN`) |
+| `search: --all <query>` | Local notes + local documents + all indexed cloud drives + linked repos |
 | `search: --wd <query>` | QLever Wikidata (`qlever.cs.uni-freiburg.de/api/wikidata`; keywords or raw SPARQL) |
 | `search: --osm <query>` | QLever OpenStreetMap (`qlever.cs.uni-freiburg.de/api/osm-planet`; keywords or raw SPARQL) |
 

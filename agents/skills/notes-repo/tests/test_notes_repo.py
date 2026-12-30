@@ -215,6 +215,51 @@ class NotesRepoTests(unittest.TestCase):
             self.assertEqual(data["wikidata"]["results"][0]["label"], "QLever")
             self.assertEqual(data["osm"]["results"][0]["name"], "Decathlon Campus")
 
+    def test_repo_add_link_and_federated_search_repo001(self):
+        priv_repo = self.root / "priv"
+        shared_repo = self.root / "shared"
+        nr.init_repo(priv_repo)
+        nr.init_repo(shared_repo)
+        self.assertIn("/memory/kb/repos/", (priv_repo / ".gitignore").read_text())
+
+        # Populate private and shared notes and index both.
+        priv_note = priv_repo / "memory/kb/notes/2026/2026-12/2026-12-30/hr-review.md"
+        priv_note.parent.mkdir(parents=True, exist_ok=True)
+        priv_note.write_text('---\ntitle: "Private HR"\n---\n\nConfidential governance review.\n')
+        nr.build_index(priv_repo)
+
+        shared_note = shared_repo / "memory/kb/notes/2026/2026-12/2026-12-30/data-eng.md"
+        shared_note.parent.mkdir(parents=True, exist_ok=True)
+        shared_note.write_text('---\ntitle: "Data Engineering"\n---\n\nLakehouse pipelines, data engineering, and governance.\n')
+        nr.build_index(shared_repo)
+
+        added = nr.repo_add(
+            priv_repo, repo_id="repo001", name="shared",
+            url="https://github.com/example/shared", local_path=str(shared_repo),
+        )
+        self.assertEqual(added["symlink"], "memory/kb/repos/repo001")
+        self.assertTrue((priv_repo / "memory/kb/repos/repo001").is_symlink())
+        self.assertNotIn("local_path", (priv_repo / "memory/kb/repos.json").read_text())
+
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            rc = nr.main(["--repo-root", str(priv_repo), "search", "--repo001", "data engineering"])
+        self.assertEqual(rc, 0)
+        res = json.loads(out.getvalue())
+        self.assertNotIn("local", res)
+        self.assertEqual(res["repos"]["repo001"]["notes"][0]["title"], "Data Engineering")
+
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            rc_all = nr.main(["--repo-root", str(priv_repo), "search", "--all", "governance"])
+        self.assertEqual(rc_all, 0)
+        res_all = json.loads(out.getvalue())
+        self.assertEqual(len(res_all["local"]["notes"]), 1)
+        self.assertEqual(len(res_all["repos"]["repo001"]["notes"]), 1)
+
+        status = nr.repo_status(priv_repo)
+        self.assertEqual(status["linked_repos"][0]["repo_id"], "repo001")
+        self.assertTrue(status["linked_repos"][0]["index_exists"])
+        self.assertEqual(status["linked_repos"][0]["notes"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

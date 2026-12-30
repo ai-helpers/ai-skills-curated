@@ -8,6 +8,7 @@ This repository manages private Markdown notes and Git-ignored binary/cloud docu
 - `memory/kb/documents/local/`: Git-ignored binary attachments (`.pdf`, `.odt`, `.ods`, `.odp`).
 - `memory/kb/cloud-drives.json`: Shared registry of cloud folder IDs and URLs (no personal paths or emails).
 - `memory/kb/documents/cloud/local-drives.json` & `driveNNN`: Git-ignored per-user local mount paths and symlinks.
+- `memory/kb/repos.json` & `memory/kb/repos/repoNNN`: Shared registry and Git-ignored symlinks to sibling notes repos.
 - `build/notes-index.sqlite`: Git-ignored FTS5 search index.
 
 ## `search:` Command Shortcut
@@ -18,7 +19,8 @@ Treat `search: <args>` as a prompt shortcut for `make search QUERY="..."` (backe
 - `search: --notes <query>` — search Markdown notes only
 - `search: --docs <query>` — search local binary documents only
 - `search: --driveNNN <query>` — search indexed cloud corpus `driveNNN` (e.g. `--drive001`)
-- `search: --all <query>` — search local notes, local docs, and all indexed cloud drives
+- `search: --repoNNN <query>` — search linked sibling notes repository `repoNNN` (e.g. `--repo001`)
+- `search: --all <query>` — search local notes, local docs, all indexed cloud drives, and all linked repos
 - `search: --wd <query>` — query QLever Wikidata (keywords or SPARQL)
 - `search: --osm <query>` — query QLever OpenStreetMap (keywords or SPARQL)
 
