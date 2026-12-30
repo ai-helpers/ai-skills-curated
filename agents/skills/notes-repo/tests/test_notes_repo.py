@@ -193,6 +193,13 @@ class NotesRepoTests(unittest.TestCase):
         res2 = json.loads(out.getvalue())
         self.assertEqual(res2["local"]["cloud_docs"][0]["name"], "Staff Notes")
 
+        # Singular/plural stemming & prefix matching: "metric" matches "metrics", "Ontolog" matches "Ontology".
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            rc3 = nr.main(["--repo-root", str(self.root), "search", "--drive001", "definition"])
+        self.assertEqual(rc3, 0)
+        res3 = json.loads(out.getvalue())
+        self.assertEqual(res3["local"]["cloud_docs"][0]["name"], "Staff Notes")
+
     def test_search_wd_and_osm_via_qlever_http(self):
         def fake_http(url, accept="application/json", timeout=20):
             if "wikidata.org/w/api.php" in url:

@@ -75,7 +75,7 @@ CREATE TABLE IF NOT EXISTS notes (
 );
 CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(
     title, topic, tags, path, text,
-    content='notes', content_rowid='id', tokenize='unicode61'
+    content='notes', content_rowid='id', tokenize='porter unicode61'
 );
 CREATE TABLE IF NOT EXISTS local_docs (
     id INTEGER PRIMARY KEY,
@@ -90,7 +90,7 @@ CREATE TABLE IF NOT EXISTS local_docs (
 );
 CREATE VIRTUAL TABLE IF NOT EXISTS local_docs_fts USING fts5(
     name, path, text,
-    content='local_docs', content_rowid='id', tokenize='unicode61'
+    content='local_docs', content_rowid='id', tokenize='porter unicode61'
 );
 CREATE TABLE IF NOT EXISTS cloud_drives (
     drive_id TEXT PRIMARY KEY,
@@ -117,7 +117,7 @@ CREATE TABLE IF NOT EXISTS cloud_docs (
 );
 CREATE VIRTUAL TABLE IF NOT EXISTS cloud_docs_fts USING fts5(
     name, path, mime_type, text,
-    content='cloud_docs', content_rowid='id', tokenize='unicode61'
+    content='cloud_docs', content_rowid='id', tokenize='porter unicode61'
 );
 """
 
@@ -1309,14 +1309,15 @@ def build_index(
 
 
 def _fts_query(query: str) -> str:
-    """Turn arbitrary user search terms into safe SQLite FTS5 prefix/phrase tokens."""
-    tokens = re.findall(r"[^\s\"']+", query.strip())
+    """Turn arbitrary user search terms into safe SQLite FTS5 prefix/stemmed tokens."""
+    raw_tokens = re.findall(r"[^\s\"']+", query.strip())
+    tokens = [tok for tok in raw_tokens if re.search(r"\w", tok)] or raw_tokens
     if not tokens:
         raise ValueError("Search query must not be empty.")
     escaped = []
     for tok in tokens:
         clean = tok.replace('"', '""')
-        escaped.append(f'"{clean}"')
+        escaped.append(f'"{clean}"*')
     return " ".join(escaped)
 
 
