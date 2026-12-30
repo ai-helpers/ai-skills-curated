@@ -954,10 +954,10 @@ def cloud_index(
                         max_depth=max_depth,
                         extract_google_docs=extract_google_docs,
                     )
-                except RuntimeError as exc:
+                except RuntimeError:
                     if mount is not None and mount.is_dir():
                         print(
-                            f"Note: gws cannot access {did} ({exc}); indexing local mount {mount}.",
+                            f"Note: {did} ({drive['name']}) is not accessible via current gws account; indexing local mount {mount}.",
                             file=sys.stderr,
                         )
                         items = _walk_local_mount(
@@ -973,6 +973,7 @@ def cloud_index(
                     mount, max_items=max_items, max_depth=max_depth,
                     read_cloud_files=read_cloud_files,
                 )
+            print(f"Indexed {did} ({drive['name']}): {len(items)} items.", file=sys.stderr)
 
             now = datetime.now(timezone.utc).isoformat(timespec="seconds")
             db.execute("DELETE FROM cloud_docs WHERE drive_id = ?", (did,))

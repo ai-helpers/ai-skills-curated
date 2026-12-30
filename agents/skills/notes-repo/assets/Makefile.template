@@ -5,6 +5,9 @@ CHROME_SKILL := $(SKILLS_DIR)/chrome-tab-export
 QUEUE_SKILL := $(SKILLS_DIR)/notes-queue
 NOTES_REPO_SKILL := $(SKILLS_DIR)/notes-repo
 DOCS_LOCAL_DIR := memory/kb/documents/local
+CLOUD_MAX_DEPTH ?= 4
+CLOUD_MAX_ITEMS ?= 2000
+CLOUD_INDEX_ARGS ?= --max-depth $(CLOUD_MAX_DEPTH) --max-items $(CLOUD_MAX_ITEMS)
 
 init:
 	uv sync
@@ -41,7 +44,7 @@ cloud-link:
 	uv run --script "$(NOTES_REPO_SKILL)/scripts/notes_repo.py" cloud-link
 
 cloud-index:
-	uv run --script "$(NOTES_REPO_SKILL)/scripts/notes_repo.py" cloud-index
+	uv run --script "$(NOTES_REPO_SKILL)/scripts/notes_repo.py" cloud-index $(if $(DRIVE),--drive-id $(DRIVE),) $(CLOUD_INDEX_ARGS)
 
 repo-link:
 	uv run --script "$(NOTES_REPO_SKILL)/scripts/notes_repo.py" repo-link
