@@ -22,8 +22,8 @@ import unicodedata
 import zipfile
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import parse_qsl, unquote, urlparse, urlsplit, urlunsplit
-from urllib.error import URLError
+from urllib.parse import parse_qsl, unquote, urljoin, urlparse, urlsplit, urlunsplit
+from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 import trafilatura
@@ -244,6 +244,10 @@ def is_pdf_url(url):
     )
 
 
+class TabNotFoundError(RuntimeError):
+    pass
+
+
 def capture_chrome(script, args, timeout=None):
     # Chrome's native PDF viewer may not expose a usable JavaScript document.
     pdf_data = (
@@ -261,6 +265,10 @@ def capture_chrome(script, args, timeout=None):
     except FileNotFoundError as exc:
         raise RuntimeError("osascript is required; tab export is supported on macOS.") from exc
     except subprocess.CalledProcessError as exc:
+        if script == CHROME_SCRIPT and "No open Chrome tab matches the exact URL." in exc.stderr:
+            raise TabNotFoundError(
+                "No open Chrome tab matches the exact URL."
+            ) from exc
         raise RuntimeError(
             f"Chrome tab capture failed: {exc.stderr.strip()}. "
             "Check macOS Automation permissions and Chrome's "
@@ -282,9 +290,45 @@ def capture_chrome(script, args, timeout=None):
     return data
 
 
+def github_directory_redirect(url):
+    """Verify GitHub's blob-to-tree directory redirect without fetching content."""
+    parsed = urlsplit(url)
+    parts = parsed.path.split("/")
+    if (parsed.scheme != "https" or parsed.netloc != "github.com"
+            or parsed.query or parsed.fragment or not parsed.path.endswith("/")
+            or len(parts) < 7 or parts[3] != "blob"):
+        return None
+    expected_path = "/".join(parts[:3] + ["tree"] + parts[4:]).rstrip("/")
+    expected = urlunsplit(("https", "github.com", expected_path, "", ""))
+    request = Request(url, method="HEAD", headers={"User-Agent": "chrome-tab-export/1.0"})
+    try:
+        with build_opener(NoMarkdownRedirects()).open(request, timeout=8):
+            return None
+    except HTTPError as exc:
+        if exc.code not in (301, 302, 303, 307, 308):
+            return None
+        location = exc.headers.get("Location", "")
+        return expected if urljoin(url, location) == expected else None
+    except (URLError, OSError):
+        return None
+
+
 def fetch_tab(url):
-    data = capture_chrome(CHROME_SCRIPT, [url])
-    if data["url"] != url:
+    try:
+        data = capture_chrome(CHROME_SCRIPT, [url])
+        selected_url = url
+    except TabNotFoundError as original:
+        selected_url = github_directory_redirect(url)
+        if not selected_url:
+            raise original
+        try:
+            data = capture_chrome(CHROME_SCRIPT, [selected_url])
+        except TabNotFoundError as exc:
+            raise TabNotFoundError(
+                f"No open Chrome tab matches the requested URL or GitHub's "
+                f"verified redirect: {selected_url}"
+            ) from exc
+    if data["url"] != selected_url:
         raise RuntimeError("The tab URL changed during capture; retry with its current URL.")
     return data
 

@@ -27,8 +27,11 @@ resolved directory; do not execute unresolved placeholders.
 Capture requires the user's macOS laptop and configured Chrome. Ask the user to
 enable **View > Developer > Allow JavaScript from Apple Events** and approve
 macOS Automation when necessary. Use exactly one open tab with the requested
-HTTP(S) URL. Do not launch another browser profile, copy cookies, or bypass
-permissions or host restrictions. If the current host cannot capture Chrome,
+HTTP(S) URL, except for the verified GitHub redirect described below. Do not launch another browser profile, copy cookies, or bypass
+permissions or host restrictions. If an exact match is absent, GitHub
+`/blob/.../` directory URLs may use one uniquely matching `/tree/...` tab only
+after an unauthenticated HEAD request verifies GitHub's exact redirect; no
+page content or browser credentials are fetched by that check. If the current host cannot capture Chrome,
 leave capture for the laptop; do not substitute an unauthenticated HTML fetch.
 Google Drive file and Docs/Sheets/Slides URLs are a separate exception: they
 use the authenticated `gws` account directly and do not require a matching

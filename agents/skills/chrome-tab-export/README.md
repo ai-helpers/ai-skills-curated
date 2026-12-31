@@ -26,6 +26,10 @@ uv run --script /path/to/chrome-tab-export/scripts/chrome_tab_export.py \
 
 The default output root is `memory/kb/notes/` under the current directory.
 `--topic` and `--tags` customize metadata. Existing files are preserved.
+If the exact tab URL is absent, a GitHub `/blob/.../` directory URL may match
+its `/tree/...` tab after an anonymous HEAD request verifies that exact GitHub
+redirect. Duplicate matches remain errors, and no credentials or page content
+are used for the redirect check.
 PDF downloads do not reuse Chrome cookies and are limited to 50 MiB.
 Google Drive files use the authenticated `gws` CLI account, which may differ
 from the Chrome account. Shareable and canonical Drive URLs are accepted without

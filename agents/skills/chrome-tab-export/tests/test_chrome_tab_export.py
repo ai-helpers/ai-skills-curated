@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 import zipfile
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from datetime import datetime, timezone
 from email.message import Message
 from pathlib import Path
@@ -440,6 +440,58 @@ console.log(eval(capture));
         run.return_value.stdout = json.dumps({**self.page, "url": "https://example.com/other"})
         with self.assertRaisesRegex(RuntimeError, "URL changed"):
             export.fetch_tab(self.page["url"])
+
+    def test_github_directory_redirect_requires_verified_matching_location(self):
+        url = "https://github.com/cloud-helpers/repo/blob/master/lxc/"
+        target = "https://github.com/cloud-helpers/repo/tree/master/lxc"
+        headers = Message()
+        headers["Location"] = target
+        response = HTTPError(url, 301, "Moved", headers, None)
+        with patch.object(export, "build_opener") as opener:
+            opener.return_value.open.side_effect = response
+            self.assertEqual(export.github_directory_redirect(url), target)
+            request = opener.return_value.open.call_args.args[0]
+            self.assertEqual(request.get_method(), "HEAD")
+            headers.replace_header("Location", "https://example.com/other")
+            self.assertIsNone(export.github_directory_redirect(url))
+            opener.reset_mock()
+            self.assertIsNone(export.github_directory_redirect(url + "?token=secret"))
+            self.assertIsNone(export.github_directory_redirect(url.replace("github.com", "github.com.example")))
+            opener.assert_not_called()
+
+    def test_github_redirect_is_used_only_after_missing_exact_tab(self):
+        url = "https://github.com/cloud-helpers/repo/blob/master/lxc/"
+        target = "https://github.com/cloud-helpers/repo/tree/master/lxc"
+        page = {**self.page, "url": target}
+        with patch.object(export, "capture_chrome", side_effect=[export.TabNotFoundError("missing"), page]) as capture, \
+             patch.object(export, "github_directory_redirect", return_value=target):
+            self.assertEqual(export.fetch_tab(url), page)
+            self.assertEqual([call.args[1] for call in capture.call_args_list], [[url], [target]])
+        with patch.object(export, "capture_chrome", return_value={**page, "url": url}), \
+             patch.object(export, "github_directory_redirect") as redirect:
+            export.fetch_tab(url)
+            redirect.assert_not_called()
+        with patch.object(export, "capture_chrome", side_effect=RuntimeError("Multiple Chrome tabs match")), \
+             patch.object(export, "github_directory_redirect") as redirect:
+            with self.assertRaisesRegex(RuntimeError, "Multiple Chrome tabs"):
+                export.fetch_tab(url)
+            redirect.assert_not_called()
+
+    def test_github_redirect_missing_or_changed_tab_fails(self):
+        url = "https://github.com/cloud-helpers/repo/blob/master/lxc/"
+        target = "https://github.com/cloud-helpers/repo/tree/master/lxc"
+        with patch.object(export, "github_directory_redirect", return_value=target), \
+             patch.object(export, "capture_chrome", side_effect=[export.TabNotFoundError("missing"), export.TabNotFoundError("missing")]):
+            with self.assertRaisesRegex(export.TabNotFoundError, "verified redirect"):
+                export.fetch_tab(url)
+        with patch.object(export, "github_directory_redirect", return_value=target), \
+             patch.object(export, "capture_chrome", side_effect=[export.TabNotFoundError("missing"), self.page]):
+            with self.assertRaisesRegex(RuntimeError, "URL changed"):
+                export.fetch_tab(url)
+        with patch.object(export, "github_directory_redirect", return_value=target), \
+             patch.object(export, "capture_chrome", side_effect=[export.TabNotFoundError("missing"), RuntimeError("Multiple Chrome tabs match")]):
+            with self.assertRaisesRegex(RuntimeError, "Multiple Chrome tabs"):
+                export.fetch_tab(url)
 
     @patch.object(export.subprocess, "run")
     def test_native_pdf_capture_does_not_require_title_or_html(self, run):
